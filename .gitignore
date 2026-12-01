@@ -9,6 +9,7 @@ settings.json
 *gcda
 raytracer
 output.ppm
+organisation/
 
 # Prerequisites
 *.d
