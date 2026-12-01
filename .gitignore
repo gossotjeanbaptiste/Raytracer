@@ -79,3 +79,5 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+# OBJ models used by the demo scenes (not compiled object files)
+!scenes/assets/*.obj
