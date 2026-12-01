@@ -1,9 +1,10 @@
 #pragma once
 
-#include "../utility/math/math.hpp"
 #include "ILight.hpp"
 
 namespace RayTracer {
+    // Light coming from infinitely far away along `direction` (direction the light travels).
+    // Casts drop shadows.
     class DirectionalLight : public ILight {
         private:
             Math::Vector3D direction;
@@ -11,7 +12,6 @@ namespace RayTracer {
             double intensity;
         public:
             DirectionalLight(const Math::Vector3D &dir, const Math::Vector3D &col, double intens);
-            Math::Vector3D getIntensity(const Math::Point3D &) const override;
-            Math::Vector3D getDirection(const Math::Point3D &) const override;
+            Math::Vector3D illuminate(const HitRecord &hit, const Scene &scene) const override;
     };
 }

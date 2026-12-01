@@ -5,12 +5,12 @@ using namespace RayTracer;
 
 void Scene::addPrimitive(std::shared_ptr<IPrimitive> prim)
 {
-    primitives.push_back(prim);
+    primitives.push_back(std::move(prim));
 }
 
 void Scene::addLight(std::shared_ptr<ILight> light)
 {
-    lights.push_back(light);
+    lights.push_back(std::move(light));
 }
 
 void Scene::setBackgroundColor(const Math::Vector3D &color)
@@ -22,137 +22,69 @@ HitRecord Scene::raycast(const Ray &ray) const
 {
     HitRecord closest;
     closest.hit = false;
-    closest.t = 1e9;
+    closest.t = 1e30;
 
     for (const auto &prim : primitives) {
         HitRecord record = prim->hit(ray);
         if (record.hit && record.t < closest.t)
             closest = record;
     }
-
     return closest;
 }
 
-void Scene::applyAmbientLighting(const HitRecord &record,
-    Math::Vector3D &finalColor) const
+double Scene::transmittance(const Ray &ray, double maxDistance) const
 {
-    for (const auto &light : lights) {
-        if (auto ambient = std::dynamic_pointer_cast<AmbientLight>(light)) {
-            finalColor += ambient->getIntensity(record.point);
-        }
+    double transmitted = 1.0;
+    Ray current = ray;
+    double travelled = 0.0;
+
+    for (int i = 0; i < MAX_DEPTH; ++i) {
+        HitRecord blocker = raycast(current);
+        if (!blocker.hit || travelled + blocker.t >= maxDistance)
+            return transmitted;
+        transmitted *= (1.0 - blocker.color.w);
+        if (transmitted < 1e-3)
+            return 0.0;
+        travelled += blocker.t + SHADOW_EPSILON;
+        current = Ray(blocker.point + current.direction * SHADOW_EPSILON, current.direction);
     }
+    return transmitted;
 }
 
-void Scene::applyAmbientOcclusion(const HitRecord &record,
-    Math::Vector3D &finalColor) const
+Math::Vector3D Scene::computeLighting(const HitRecord &record) const
 {
-    for (const auto &light : lights) {
-        if (auto ao = std::dynamic_pointer_cast<AmbientOcclusion>(light)) {
-            const_cast<AmbientOcclusion*>(ao.get())->setScene(this);
-            double aoFactor = ao->calculateOcclusion(record.point, record.normal);
-            Math::Vector3D aoColor = ao->getIntensity(record.point);
-            finalColor += Math::Vector3D(
-                aoColor.x * aoFactor,
-                aoColor.y * aoFactor,
-                aoColor.z * aoFactor
-            );
-        }
-    }
+    Math::Vector3D light(0, 0, 0);
+    for (const auto &source : lights)
+        light += source->illuminate(record, *this);
+    return light;
 }
 
-void Scene::applyDirectionalLighting
-    (const HitRecord &record, Math::Vector3D &finalColor) const
+Math::Vector3D Scene::traceRay(const Ray &ray, int depth) const
 {
-    for (const auto &light : lights) {
-        if (auto dir = std::dynamic_pointer_cast<DirectionalLight>(light)) {
-            Math::Vector3D lightDir = dir->getDirection(record.point) * -1.0;
-            double diffuse = std::max(0.0, record.normal.dot(lightDir));
-            Math::Vector3D intensity = dir->getIntensity(record.point);
-            finalColor += Math::Vector3D(
-                intensity.x * diffuse,
-                intensity.y * diffuse,
-                intensity.z * diffuse
-            );
-        }
-    }
-}
-
-void Scene::applyMaterialColor
-    (Math::Vector3D &finalColor, const Math::Vector3D &materialColor) const
-{
-    finalColor = Math::Vector3D(
-        std::min(255.0, finalColor.x * materialColor.x / 255.0),
-        std::min(255.0, finalColor.y * materialColor.y / 255.0),
-        std::min(255.0, finalColor.z * materialColor.z / 255.0)
-    );
-}
-
-void Scene::applyMaterialColorWithAlpha
-    (Math::Vector3D &finalColor, const Math::Vector4D &materialColor) const
-{
-    // Extraire les RGB du Vector4D et appliquer la couleur du matériau
-    Math::Vector3D materialRGB(materialColor.x, materialColor.y, materialColor.z);
-    applyMaterialColor(finalColor, materialRGB);
-    
-    // Puis faire le blending avec alpha: finalColor = (1-alpha)*background + alpha*finalColor
-    double alpha = materialColor.w;
-    finalColor = Math::Vector3D(
-        (1.0 - alpha) * backgroundColor.x + alpha * finalColor.x,
-        (1.0 - alpha) * backgroundColor.y + alpha * finalColor.y,
-        (1.0 - alpha) * backgroundColor.z + alpha * finalColor.z
-    );
-}
-
-Math::Vector3D Scene::shade(const HitRecord &record) const
-{
-    if (!record.hit)
+    if (depth <= 0)
         return backgroundColor;
-    Math::Vector3D finalColor(0, 0, 0);
-    applyAmbientLighting(record, finalColor);
-    applyAmbientOcclusion(record, finalColor);
-    applyDirectionalLighting(record, finalColor);
-    applyMaterialColorWithAlpha(finalColor, record.color);
-    return finalColor;
-}
 
-Math::Vector3D Scene::traceRayWithTransparency(const Ray &ray, int maxDepth) const
-{
-    if (maxDepth <= 0)
-        return backgroundColor;
-    
     HitRecord record = raycast(ray);
     if (!record.hit)
         return backgroundColor;
-    
-    // Shade the hit (lighting + material RGB)
-    Math::Vector3D hitColor(0, 0, 0);
-    applyAmbientLighting(record, hitColor);
-    applyAmbientOcclusion(record, hitColor);
-    applyDirectionalLighting(record, hitColor);
-    
-    // Apply material color (multiplicative blend)
-    Math::Vector3D materialRGB(record.color.x, record.color.y, record.color.z);
-    applyMaterialColor(hitColor, materialRGB);
-    
-    // Handle transparency by continuing the ray
-    double alpha = record.color.w;
-    if (alpha < 0.999) {  // If semi-transparent (threshold to avoid floating point issues)
-        // Continue ray through the object
-        const double epsilon = 1e-4;
-        Math::Point3D newOrigin = record.point + ray.direction * epsilon;
-        Ray continuedRay(newOrigin, ray.direction);
-        
-        // Recursively trace what's behind
-        Math::Vector3D behindColor = traceRayWithTransparency(continuedRay, maxDepth - 1);
-        
-        // Blend: finalColor = (1 - alpha) * behind + alpha * hitColor
-        hitColor = Math::Vector3D(
-            (1.0 - alpha) * behindColor.x + alpha * hitColor.x,
-            (1.0 - alpha) * behindColor.y + alpha * hitColor.y,
-            (1.0 - alpha) * behindColor.z + alpha * hitColor.z
-        );
-    }
-    
-    return hitColor;
-}
 
+    // Face-forward: always shade the side of the surface facing the viewer.
+    if (record.normal.dot(ray.direction) > 0.0)
+        record.normal *= -1.0;
+
+    // Light colour (0..255 per channel) modulated by the flat material colour.
+    Math::Vector3D light = computeLighting(record);
+    Math::Vector3D color(
+        std::min(255.0, light.x * record.color.x / 255.0),
+        std::min(255.0, light.y * record.color.y / 255.0),
+        std::min(255.0, light.z * record.color.z / 255.0)
+    );
+
+    double alpha = record.color.w;
+    if (alpha < 0.999) {
+        Ray continued(record.point + ray.direction * SHADOW_EPSILON, ray.direction);
+        Math::Vector3D behind = traceRay(continued, depth - 1);
+        color = behind * (1.0 - alpha) + color * alpha;
+    }
+    return color;
+}
