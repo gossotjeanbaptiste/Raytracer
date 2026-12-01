@@ -1,6 +1,7 @@
 #include "utility/factory.hpp"
 #include "primitives/primitives.hpp"
 #include "lights/light.hpp"
+#include <cmath>
 
 using namespace RayTracer;
 
@@ -100,6 +101,22 @@ static PrimitiveFactory buildPrimitiveFactory()
         if (v[3] <= 0.0 || v[4] <= 0.0 || !validColor(v, 5)) return INVALID;
         Math::Point3D c(v[0], v[1], v[2]);
         return make(std::make_shared<Torus>(c, v[3], v[4], colorAt(v, 5)), c);
+    });
+    f.registerCreator("tanglecube", 7, 8, "x y z scale r g b [alpha]", [](const V &v) {
+        if (v[3] <= 0.0 || !validColor(v, 4)) return INVALID;
+        Math::Point3D c(v[0], v[1], v[2]);
+        return make(std::make_shared<Tanglecube>(c, v[3], colorAt(v, 4)), c);
+    });
+    f.registerCreator("mobius", 8, 9, "x y z radius half_width r g b [alpha]", [](const V &v) {
+        if (v[3] <= 0.0 || v[4] <= 0.0 || v[4] >= v[3] || !validColor(v, 5)) return INVALID;
+        Math::Point3D c(v[0], v[1], v[2]);
+        return make(std::make_shared<MobiusStrip>(c, v[3], v[4], colorAt(v, 5)), c);
+    });
+    f.registerCreator("mandelbulb", 9, 10, "x y z scale power iterations r g b [alpha]", [](const V &v) {
+        if (v[3] <= 0.0 || v[4] < 2.0 || v[4] > 16.0 || v[5] < 1.0 || v[5] > 64.0
+            || v[5] != std::floor(v[5]) || !validColor(v, 6)) return INVALID;
+        Math::Point3D c(v[0], v[1], v[2]);
+        return make(std::make_shared<Mandelbulb>(c, v[3], v[4], static_cast<int>(v[5]), colorAt(v, 6)), c);
     });
     return f;
 }
