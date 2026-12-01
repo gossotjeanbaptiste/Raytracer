@@ -9,6 +9,6 @@ namespace RayTracer {
             Math::Vector3D color;
         public:
             AmbientLight(double intens, const Math::Vector3D &col);
-            Math::Vector3D illuminate(const HitRecord &hit, const Scene &scene) const override;
+            LightContribution illuminate(const HitRecord &hit, const Scene &scene, const Math::Vector3D &toViewer) const override;
     };
 }

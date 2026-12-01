@@ -1,0 +1,51 @@
+#pragma once
+
+#include "../primitives/iprimitive.hpp"
+#include "texture.hpp"
+#include "image.hpp"
+#include <memory>
+
+namespace RayTracer {
+    // Surface properties beyond the flat colour. Declared in the scene file with
+    // "material:" lines placed before a primitive (or a group), like "transform:".
+    struct Material {
+        double reflection = 0.0;       // 0 = matte, 1 = perfect mirror
+        double refractionIndex = 0.0;  // 0 = no refraction; otherwise IOR (glass ~1.5), used with alpha < 1
+        double specular = 0.0;         // Phong specular coefficient (0 = no highlight)
+        double shininess = 32.0;       // Phong exponent
+
+        std::shared_ptr<ITexture> texture;     // replaces the flat colour (alpha is kept)
+        std::shared_ptr<Image> normalMap;      // tangent-space normal map
+        double normalStrength = 1.0;
+
+        UVMapping mapping = UVMapping::Planar; // used by image texture and normal map
+        double uvScale = 1.0;                  // world units covered by one image repetition
+
+        bool isEmpty() const
+        {
+            return reflection == 0.0 && refractionIndex == 0.0 && specular == 0.0
+                && !texture && !normalMap;
+        }
+    };
+
+    // Decorator pattern (again): gives a material to any primitive.
+    // It sits *inside* the TransformedPrimitive, so the hit point it receives is in the
+    // object's local space and textures stick to the object when it moves.
+    // An inner material wins over an outer one (a group material is only a default).
+    class MaterialPrimitive : public IPrimitive {
+        private:
+            std::shared_ptr<IPrimitive> primitive;
+            std::shared_ptr<const Material> material;
+            Math::Point3D pivot; // centre used by the spherical / cylindrical UV mappings
+
+            void computeUV(const HitRecord &record, double &u, double &v) const;
+            void applyNormalMap(HitRecord &record, double u, double v) const;
+
+        public:
+            MaterialPrimitive(std::shared_ptr<IPrimitive> prim, std::shared_ptr<const Material> mat,
+                const Math::Point3D &center);
+
+            HitRecord hit(const Ray &ray) const override;
+            bool boundingBox(AABB &box) const override { return primitive->boundingBox(box); }
+    };
+}
