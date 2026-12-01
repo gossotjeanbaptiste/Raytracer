@@ -12,8 +12,10 @@ namespace RayTracer {
             int iterations;
             Math::Vector4D color;
 
-            double distanceEstimate(const Math::Vector3D &p) const; // in local units
         public:
+            // Distance from a point (in units of `scale`, relative to the centre) to the fractal.
+            // Public so the editor can build a preview mesh.
+            double distanceEstimate(const Math::Vector3D &p) const;
             Mandelbulb(const Math::Point3D &c, double s, double pw, int iter, const Math::Vector4D &col);
             HitRecord hit(const Ray &ray) const override;
             bool boundingBox(AABB &box) const override;

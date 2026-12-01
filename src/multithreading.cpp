@@ -42,7 +42,7 @@ static Math::Vector3D adaptiveSquare(const Scene &scene, const Camera &camera,
     return sum * 0.25;
 }
 
-static Math::Vector3D renderPixel(const Scene &scene, const Camera &camera,
+Math::Vector3D RayTracer::renderPixel(const Scene &scene, const Camera &camera,
     const RenderSettings &settings, int column, int row)
 {
     if (settings.adaptive) {
