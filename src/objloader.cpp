@@ -32,15 +32,15 @@ static std::size_t parseVertexRef(const std::string &token, std::size_t vertexCo
     return static_cast<std::size_t>(resolved);
 }
 
-std::shared_ptr<Group> RayTracer::loadOBJ(const std::string &path, const Math::Point3D &position,
-    double scale, const Math::Vector4D &color, bool useBVH)
+std::vector<std::array<Math::Point3D, 3>> RayTracer::loadOBJTriangles(const std::string &path,
+    const Math::Point3D &position, double scale)
 {
     std::ifstream file(path);
     if (!file.is_open())
         throw std::runtime_error("could not open OBJ file '" + path + "'");
 
     std::vector<Math::Point3D> vertices;
-    std::vector<std::shared_ptr<IPrimitive>> triangles;
+    std::vector<std::array<Math::Point3D, 3>> triangles;
     std::string line;
     int lineNum = 0;
     while (std::getline(file, line)) {
@@ -72,11 +72,20 @@ std::shared_ptr<Group> RayTracer::loadOBJ(const std::string &path, const Math::P
                 Math::Vector3D n(e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x);
                 if (n.length() < 1e-14)
                     continue; // degenerate triangle
-                triangles.push_back(std::make_shared<Triangle>(a, b, c, color));
+                triangles.push_back({a, b, c});
             }
         }
     }
     if (triangles.empty())
         throw std::runtime_error("OBJ file '" + path + "' contains no face");
-    return std::make_shared<Group>(triangles, useBVH);
+    return triangles;
+}
+
+std::shared_ptr<Group> RayTracer::loadOBJ(const std::string &path, const Math::Point3D &position,
+    double scale, const Math::Vector4D &color, bool useBVH)
+{
+    std::vector<std::shared_ptr<IPrimitive>> primitives;
+    for (const auto &tri : loadOBJTriangles(path, position, scale))
+        primitives.push_back(std::make_shared<Triangle>(tri[0], tri[1], tri[2], color));
+    return std::make_shared<Group>(primitives, useBVH);
 }

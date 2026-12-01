@@ -41,6 +41,15 @@ namespace RayTracer {
                 return it == entries.end() ? nullptr : &it->second;
             }
 
+            // Every registered keyword (used by the editor's "add" menu).
+            std::vector<std::string> names() const
+            {
+                std::vector<std::string> result;
+                for (const auto &e : entries)
+                    result.push_back(e.first);
+                return result;
+            }
+
         private:
             std::map<std::string, Entry> entries;
     };

@@ -82,3 +82,8 @@ Testing/
 .cache/
 # OBJ models used by the demo scenes (not compiled object files)
 !scenes/assets/*.obj
+
+# Scene editor build output
+editor/build/
+editor/bin/
+imgui.ini

@@ -42,6 +42,8 @@ namespace RayTracer {
             static double noise(double x, double y, double z);
             // Sum of |noise| over several octaves, roughly in [0, 1]
             static double turbulence(const Math::Point3D &p, int octaves);
+            // The 256-entry permutation table (shared with the editor's shader).
+            static const int *permutationTable();
     };
 
     // Texture read from a PPM image file.
