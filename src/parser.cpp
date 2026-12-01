@@ -105,6 +105,45 @@ bool SceneParser::parseTransform(const std::vector<std::string> &tokens, State &
     return true;
 }
 
+// animate: KIND ...  -> see primitives/animation.hpp (evaluated at settings.time)
+bool SceneParser::parseAnimate(const std::vector<std::string> &tokens, State &state)
+{
+    std::string error;
+    std::vector<std::string> args(tokens.begin() + 1, tokens.end());
+    if (!Animation::applyLine(args, state.settings.time, state.pendingTransform, state.pendingMorphs, error)) {
+        reportError(state.file, state.lineNum, error);
+        return false;
+    }
+    return true;
+}
+
+// "animate: morph" changes the parameters of a primitive line: not possible on the others.
+bool SceneParser::refuseMorphs(const std::string &what, State &state)
+{
+    if (state.pendingMorphs.empty())
+        return true;
+    reportError(state.file, state.lineNum, "'animate: morph' only applies to primitives, not to " + what);
+    return false;
+}
+
+// animation: DURATION FPS
+bool SceneParser::parseAnimation(const std::vector<double> &v, State &state)
+{
+    if (state.includeStack.size() > 1) {
+        reportWarning(state.file, state.lineNum, "animation of an included scene ignored");
+        return true;
+    }
+    if (v.size() != 2 || v[0] <= 0.0 || v[0] > 3600.0 || v[1] < 1.0 || v[1] > 240.0) {
+        reportError(state.file, state.lineNum,
+            "expected 'animation: DURATION FPS' (0 < DURATION <= 3600 seconds, 1 <= FPS <= 240)");
+        return false;
+    }
+    state.settings.animationDuration = v[0];
+    state.settings.animationFps = v[1];
+    state.settings.animationDefined = true;
+    return true;
+}
+
 // ============ MATERIALS ============
 
 std::shared_ptr<Image> SceneParser::loadImage(const std::string &path, State &state)
@@ -319,6 +358,8 @@ bool SceneParser::parseGroup(const std::vector<double> &v, State &state)
         reportError(state.file, state.lineNum, "expected 'group:' or 'group: x y z' (pivot)");
         return false;
     }
+    if (!refuseMorphs("a group", state))
+        return false;
     Context ctx;
     ctx.transform = state.pendingTransform;
     ctx.material = state.pendingMaterial;
@@ -352,9 +393,10 @@ bool SceneParser::parseEnd(const std::vector<double> &v, State &state)
         reportError(state.file, state.lineNum, "'end:' without a matching 'group:'");
         return false;
     }
-    if (state.pendingTransform.hasTransform() || state.pendingMaterial)
-        reportWarning(state.file, state.lineNum, "transform/material before 'end:' ignored");
+    if (state.pendingTransform.hasTransform() || state.pendingMaterial || !state.pendingMorphs.empty())
+        reportWarning(state.file, state.lineNum, "transform/material/animate before 'end:' ignored");
     state.pendingTransform = Transform();
+    state.pendingMorphs.clear();
     state.pendingMaterial.reset();
     return closeContext(state);
 }
@@ -367,6 +409,8 @@ bool SceneParser::parseInclude(const std::vector<std::string> &tokens, State &st
         reportError(state.file, state.lineNum, "expected 'include: path/to/scene.cfg'");
         return false;
     }
+    if (!refuseMorphs("an included scene", state))
+        return false;
     std::string path = resolvePath(state.file, tokens[1]);
     std::error_code ec;
     std::string canonical = std::filesystem::weakly_canonical(path, ec).string();
@@ -409,8 +453,9 @@ bool SceneParser::parseInclude(const std::vector<std::string> &tokens, State &st
             + " is never closed");
         ok = false;
     }
-    if (ok && (state.pendingTransform.hasTransform() || state.pendingMaterial))
-        reportWarning(state.file, state.lineNum, "trailing transform/material ignored");
+    if (ok && (state.pendingTransform.hasTransform() || state.pendingMaterial || !state.pendingMorphs.empty()))
+        reportWarning(state.file, state.lineNum, "trailing transform/material/animate ignored");
+    state.pendingMorphs.clear();
     state.includeStack.pop_back();
     state.file = savedFile;
     state.lineNum = savedLine;
@@ -429,6 +474,8 @@ bool SceneParser::parseObj(const std::vector<std::string> &tokens, State &state)
         reportError(state.file, state.lineNum, USAGE);
         return false;
     }
+    if (!refuseMorphs("an obj file", state))
+        return false;
     std::vector<double> v;
     if (!toNumbers(tokens, 2, v, state.file, state.lineNum))
         return false;
@@ -490,6 +537,8 @@ bool SceneParser::parseLine(const std::string &rawLine, State &state)
     // Commands with text arguments
     if (name == "transform")
         return parseTransform(tokens, state);
+    if (name == "animate")
+        return parseAnimate(tokens, state);
     if (name == "material")
         return parseMaterial(tokens, state);
     if (name == "antialiasing")
@@ -509,6 +558,8 @@ bool SceneParser::parseLine(const std::string &rawLine, State &state)
         return parseCamera(values, state);
     if (name == "background")
         return parseBackground(values, state);
+    if (name == "animation")
+        return parseAnimation(values, state);
     if (name == "group")
         return parseGroup(values, state);
     if (name == "end")
@@ -517,6 +568,24 @@ bool SceneParser::parseLine(const std::string &rawLine, State &state)
     if (const auto *entry = defaultPrimitiveFactory().find(name)) {
         if (!checkArgCount<IPrimitive>(*entry, name, values.size(), state.file, state.lineNum))
             return false;
+        if (!state.pendingMorphs.empty()) {
+            // The value moves between the written one and the target: both ends must be valid,
+            // so that every frame of the animation is (not only the one at the current time).
+            std::string error;
+            std::vector<double> target = values;
+            bool morphed = Animation::targetValues(state.pendingMorphs, entry->usage, target, error)
+                && Animation::applyMorphs(state.pendingMorphs, entry->usage, state.settings.time, values, error);
+            state.pendingMorphs.clear();
+            if (!morphed) {
+                reportError(state.file, state.lineNum, error);
+                return false;
+            }
+            if (!entry->create(target).object) {
+                reportError(state.file, state.lineNum, "'animate: morph': the target values are invalid for '" + name
+                    + ":' (expected: " + entry->usage + ")");
+                return false;
+            }
+        }
         auto created = entry->create(values);
         if (!created.object) {
             reportError(state.file, state.lineNum, "invalid values for '" + name + ":' (expected: "
@@ -570,8 +639,8 @@ bool SceneParser::finish(State &state)
         std::cerr << "Error: no camera defined in '" << state.file << "'\n";
         return false;
     }
-    if (state.pendingTransform.hasTransform() || state.pendingMaterial)
-        std::cerr << "Warning: trailing 'transform:' / 'material:' with no primitive after it was ignored\n";
+    if (state.pendingTransform.hasTransform() || state.pendingMaterial || !state.pendingMorphs.empty())
+        std::cerr << "Warning: trailing 'transform:' / 'material:' / 'animate:' with no primitive after it was ignored\n";
     for (auto &prim : state.contexts.front().children)
         state.scene.addPrimitive(prim);
     state.scene.build(state.settings.useBVH);

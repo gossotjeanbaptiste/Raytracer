@@ -23,6 +23,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -130,6 +131,10 @@ namespace {
     enum class Confirm { None, Open, Reload, Quit };
     void loadFont(float size);
 
+    const double ANIMATION_SPEEDS[] = {0.25, 0.5, 1.0, 2.0, 4.0};
+    const char *const ANIMATION_SPEED_LABELS[] = {"x0.25", "x0.5", "x1", "x2", "x4"};
+    const int ANIMATION_SPEED_COUNT = 5;
+
     struct App {
         GLFWwindow *window = nullptr;
         Document doc;
@@ -178,6 +183,20 @@ namespace {
         bool iconified = false;
         char exportPath[512] = "render.ppm";
         std::string renderMessage;
+
+        // Animation ("animate:" lines): the scene is shown at animTime
+        AnimationInfo anim;
+        double animTime = 0.0;
+        bool playing = false;
+        double lastTick = 0.0;            // wall clock of the previous playback step
+        int speedChoice = 2;              // index in ANIMATION_SPEEDS
+        bool loopAnimation = true;
+        // Deformations ("animate: morph") are re-meshed in the background during playback.
+        // The cache is declared first so that it is destroyed after the job (which writes into it).
+        MeshCache morphCache;             // used only by the background job
+        std::future<SceneView> morphJob;
+        int morphSwaps = 0;               // re-meshed deformations swapped in (statistics)
+        bool scrubPreview = false;        // the time slider is being dragged
 
         // Viewport interaction
         float vx = 0, vy = 0, vw = 1, vh = 1;
@@ -304,7 +323,16 @@ namespace {
 
         void rebuild()
         {
-            view = buildSceneView(doc, cache);
+            if (morphJob.valid())
+                morphJob.wait(); // its result belongs to the previous view: dropped below
+            morphJob = std::future<SceneView>();
+            anim = animationInfo(doc);
+            if (!anim.animated) {
+                playing = false;
+                animTime = 0.0;
+            }
+            // Coarser deforming fractals while they change at every frame (playback, time slider)
+            view = buildSceneView(doc, cache, animTime, (playing || scrubPreview) && anim.morphs);
             viewport.upload(view);
             if (selected && !findNode(doc, *selected))
                 selected.reset();
@@ -418,6 +446,8 @@ namespace {
             renderer.cancel();
             doc = std::move(loaded);
             cache.clear();
+            playing = false;
+            animTime = 0.0;
             viewport.releaseTextures();
             undoStack.clear();
             redoStack.clear();
@@ -784,24 +814,27 @@ namespace {
             ImGui::PushID(int(i));
             static const char *transformKinds[] = {"rotate", "translate", "scale", "shear", "matrix"};
             static const char *materialKinds[] = {"reflection", "refraction", "phong", "chessboard", "perlin", "texture", "normalmap"};
+            static const char *animateKinds[] = {"rotate", "translate", "oscillate", "swing", "pulse", "morph"};
             bool isTransform = l.command == "transform";
-            const char *const *kinds = isTransform ? transformKinds : materialKinds;
-            int kindCount = isTransform ? 5 : 7;
+            bool isAnimate = l.command == "animate";
+            const char *const *kinds = isTransform ? transformKinds : isAnimate ? animateKinds : materialKinds;
+            int kindCount = isTransform ? 5 : isAnimate ? (node.kind == NodeKind::Primitive ? 6 : 5) : 7;
             int current = 0;
             for (int k = 0; k < kindCount; ++k)
                 if (!l.args.empty() && l.args[0] == kinds[k])
                     current = k;
             ImGui::SetNextItemWidth(px(130));
-            if (ImGui::Combo(isTransform ? "##kindT" : "##kindM", &current, kinds, kindCount)) {
+            if (ImGui::Combo(isTransform ? "##kindT" : isAnimate ? "##kindA" : "##kindM", &current, kinds, kindCount)) {
                 ensureSnapshot();
-                l.args = defaultPrefixArgs(l.command, kinds[current]);
+                l.args = isAnimate && std::string(kinds[current]) == "morph" ? defaultMorphArgs(node)
+                    : defaultPrefixArgs(l.command, kinds[current]);
                 l.markEdited();
                 cache.clear();
                 rebuild();
                 endGesture();
             }
             ImGui::SameLine();
-            ImGui::TextDisabled(isTransform ? "transformation" : "matériau");
+            ImGui::TextDisabled(isTransform ? "transformation" : isAnimate ? "animation" : "matériau");
             ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::GetFrameHeight());
             bool remove = ImGui::SmallButton("x");
             Line numeric = l; // numbers() edits numeric arguments: work on the values after the keyword
@@ -812,7 +845,50 @@ namespace {
                 changed |= numbers(label, numeric, off, n, speed, mn, mx);
             };
             auto col = [&](const char *label, std::size_t off) { changed |= color(label, numeric, off); };
-            if (kind == "rotate")
+            if (isAnimate) {
+                if (kind == "rotate")
+                    num("Vitesse (°/s)", 0, 3, 0.5, -1e9, 1e9);
+                else if (kind == "translate")
+                    num("Vitesse (/s)", 0, 3, 0.01, -1e9, 1e9);
+                else if (kind == "oscillate") {
+                    num("Amplitude", 0, 3, 0.01, -1e9, 1e9);
+                    num("Période (s)", 3, 1, 0.01, 0.01, 1e9);
+                } else if (kind == "swing") {
+                    num("Angles max (°)", 0, 3, 0.5, -1e9, 1e9);
+                    num("Période (s)", 3, 1, 0.01, 0.01, 1e9);
+                } else if (kind == "pulse") {
+                    num("Amplitude", 0, 1, 0.005, -0.95, 0.95);
+                    num("Période (s)", 1, 1, 0.01, 0.01, 1e9);
+                } else if (kind == "morph") {
+                    // "morph PARAM VALUE PERIOD": the parameter is chosen among the object's numbers
+                    std::vector<std::string> params;
+                    std::istringstream in(usageOf(node));
+                    for (std::string tok; in >> tok;)
+                        params.push_back(tok.front() == '[' ? tok.substr(1, tok.size() - 2) : tok);
+                    std::string currentParam = l.args.size() > 1 ? l.args[1] : "";
+                    if (ImGui::BeginCombo("Paramètre", currentParam.c_str())) {
+                        for (const std::string &param : params)
+                            if (ImGui::Selectable(param.c_str(), param == currentParam) && l.args.size() > 1) {
+                                ensureSnapshot();
+                                l.args[1] = param;
+                                l.markEdited();
+                                rebuild();
+                                endGesture();
+                            }
+                        ImGui::EndCombo();
+                    }
+                    Line values = l; // numbers after "morph PARAM"
+                    values.args.erase(values.args.begin(), values.args.begin() + std::min<std::size_t>(2, values.args.size()));
+                    bool c = numbers("Valeur visée", values, 0, 1, 0.01, -1e9, 1e9);
+                    c |= numbers("Période (s)", values, 1, 1, 0.01, 0.01, 1e9);
+                    if (c) {
+                        for (std::size_t k = 0; k < values.args.size(); ++k)
+                            l.args[2 + k] = values.args[k];
+                        l.markEdited();
+                        rebuild();
+                    }
+                }
+            } else if (kind == "rotate")
                 num("Angles (°)", 0, 3, 0.5, -1e9, 1e9);
             else if (kind == "translate")
                 num("Déplacement", 0, 3, 0.01, -1e9, 1e9);
@@ -886,7 +962,8 @@ namespace {
                         ensureSnapshot();
                         Line l;
                         l.command = command;
-                        l.args = defaultPrefixArgs(command, k);
+                        l.args = std::string(command) == "animate" && std::string(k) == "morph" ? defaultMorphArgs(node)
+                            : defaultPrefixArgs(command, k);
                         node.prefix.push_back(l);
                         rebuild();
                         endGesture();
@@ -931,7 +1008,14 @@ namespace {
                     ImGui::SameLine();
                     addPrefixMenu(*node, "material", "+ Matériau",
                         {"reflection", "refraction", "phong", "chessboard", "perlin", "texture", "normalmap"});
+                    ImGui::SameLine();
+                    if (node->kind == NodeKind::Primitive)
+                        addPrefixMenu(*node, "animate", "+ Animation", {"rotate", "translate", "oscillate", "swing", "pulse", "morph"});
+                    else
+                        addPrefixMenu(*node, "animate", "+ Animation", {"rotate", "translate", "oscillate", "swing", "pulse"});
                 }
+                if (node && animTime != 0.0 && selectionAnimated())
+                    ImGui::TextDisabled("Objet animé : gizmo disponible à t = 0 (bouton Stop).");
                 if (gizmo.visible && !gizmo.canRotateScale && !gizmo.why.empty())
                     ImGui::TextDisabled("Gizmo rotation / échelle indisponible : %s", gizmo.why.c_str());
             }
@@ -944,6 +1028,157 @@ namespace {
                     ImGui::TextWrapped("%s", p.text().c_str());
                 ImGui::TextWrapped("%s", node->head.text().c_str());
             }
+        }
+
+        // ---------------- Animation ----------------
+
+        void setPlaying(bool play)
+        {
+            if (play == playing || (play && !anim.animated))
+                return;
+            playing = play;
+            lastTick = now();
+            if (play && !loopAnimation && animTime >= anim.duration)
+                animTime = 0.0;
+            rebuild(); // full-resolution meshes again when the playback stops
+        }
+
+        void setAnimTime(double t, bool scrubbing = false)
+        {
+            animTime = std::clamp(t, 0.0, anim.duration);
+            scrubPreview = scrubbing;
+            rebuild();
+            scrubPreview = false;
+            renderPending = autoRender;
+            lastEditTime = now();
+        }
+
+        // One playback step: called once per displayed frame while playing.
+        void advanceAnimation()
+        {
+            if (!playing)
+                return;
+            double t = now();
+            double dt = std::min(t - lastTick, 0.25) * ANIMATION_SPEEDS[speedChoice];
+            lastTick = t;
+            animTime += dt;
+            if (animTime >= anim.duration) {
+                if (loopAnimation) {
+                    animTime = std::fmod(animTime, anim.duration);
+                } else {
+                    animTime = anim.duration;
+                    playing = false;
+                    rebuild(); // end of the playback: full-resolution meshes
+                    return;
+                }
+            }
+            // Rigid movements: only the matrices change (the GPU moves the objects)
+            animateSceneView(doc, view, animTime);
+            viewport.moved();
+            if (anim.morphs)
+                updateMorphs();
+        }
+
+        // Swaps in the deformed meshes computed in the background and starts the next ones.
+        void updateMorphs()
+        {
+            if (morphJob.valid()) {
+                if (morphJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                    return;
+                SceneView part = morphJob.get();
+                bool replaced = false;
+                for (DrawItem &item : part.items)
+                    for (std::size_t i = 0; i < view.items.size(); ++i)
+                        if (view.items[i].path == item.path && view.items[i].morphing) {
+                            view.items[i] = std::move(item);
+                            viewport.reupload(i);
+                            replaced = true;
+                            break;
+                        }
+                if (replaced) {
+                    animateSceneView(doc, view, animTime); // the new items at the current time
+                    ++morphSwaps;
+                }
+            }
+            Document snapshot = doc;
+            double t = animTime;
+            morphCache.implicitMeshes.clear(); // one mesh per time: nothing worth keeping
+            morphJob = std::async(std::launch::async, [this, snapshot = std::move(snapshot), t]() {
+                return buildSceneView(snapshot, morphCache, t, true, true);
+            });
+        }
+
+        // True if the node or one of its ancestors moves with the time: the gizmo, which edits
+        // the rest pose, is then only shown at t = 0.
+        bool selectionAnimated() const
+        {
+            if (!selected)
+                return false;
+            for (std::size_t depth = 1; depth <= selected->size(); ++depth) {
+                const Node *n = findNode(doc, NodePath(selected->begin(), selected->begin() + long(depth)));
+                if (n)
+                    for (const Line &l : n->prefix)
+                        if (l.command == "animate")
+                            return true;
+            }
+            return false;
+        }
+
+        float timelineHeight() const
+        {
+            return ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f;
+        }
+
+        void timeline()
+        {
+            if (!anim.animated)
+                return;
+            float height = timelineHeight();
+            ImGui::SetNextWindowPos(ImVec2(vx + px(8), vy + vh - height - px(8)));
+            ImGui::SetNextWindowSize(ImVec2(std::max(px(100), vw - px(16)), height));
+            ImGui::SetNextWindowBgAlpha(0.7f);
+            ImGui::Begin("timeline", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
+                | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+            if (ImGui::Button(playing ? "Pause" : "Lecture", ImVec2(px(80), 0)))
+                setPlaying(!playing);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Espace : lecture / pause");
+            ImGui::SameLine();
+            if (ImGui::Button("Stop")) {
+                playing = false;
+                setAnimTime(0.0);
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Revient à t = 0 (position de repos, celle que le gizmo modifie)");
+            ImGui::SameLine();
+            char label[64];
+            std::snprintf(label, sizeof(label), "%.2f / %.2f s", animTime, anim.duration);
+            float speedWidth = px(80), loopWidth = ImGui::CalcTextSize("Boucle").x + ImGui::GetFrameHeight() + px(16);
+            ImGui::SetNextItemWidth(std::max(px(60), ImGui::GetContentRegionAvail().x - speedWidth - loopWidth
+                - ImGui::GetStyle().ItemSpacing.x * 2));
+            float t = float(animTime);
+            if (ImGui::SliderFloat("##time", &t, 0.0f, float(anim.duration), label)) {
+                playing = false;
+                setAnimTime(t, true);
+            }
+            if (ImGui::IsItemDeactivated() && anim.morphs)
+                rebuild(); // full-resolution meshes once the slider is released
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(speedWidth);
+            if (ImGui::BeginCombo("##speed", ANIMATION_SPEED_LABELS[speedChoice])) {
+                for (int i = 0; i < ANIMATION_SPEED_COUNT; ++i)
+                    if (ImGui::Selectable(ANIMATION_SPEED_LABELS[i], i == speedChoice))
+                        speedChoice = i;
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Vitesse de lecture");
+            ImGui::SameLine();
+            ImGui::Checkbox("Boucle", &loopAnimation);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(anim.defined ? "Durée : ligne animation: de la scène"
+                    : "Durée par défaut (4 s) : ajoutez une ligne « animation: DURÉE FPS » pour la changer");
+            ImGui::End();
         }
 
         // ---------------- Render tab ----------------
@@ -960,6 +1195,7 @@ namespace {
             req.fov = camera.fov;
             req.resolutionScale = renderScale;
             req.threads = unsigned(renderThreads);
+            req.time = animTime;
             std::string error;
             if (renderer.start(req, error)) {
                 renderMessage.clear();
@@ -1088,7 +1324,8 @@ namespace {
             char lighting[192] = "";
             if (viewport.quality())
                 std::snprintf(lighting, sizeof(lighting), "  |  MSAA %dx, ombres : %d lumière(s)%s, reflets : %d%s",
-                    st.samples, st.shadowedLights, st.lightingPending ? " (après le déplacement)" : "",
+                    st.samples, st.shadowedLights, playing ? " (reflets figés pendant la lecture)"
+                        : st.lightingPending ? " (après le déplacement)" : "",
                     st.envObjects + st.planarReflectors, st.lightsOverCap ? "  |  plus de 8 lumières d'un type : les suivantes sont ignorées" : "");
             ImGui::AlignTextToFramePadding();
             ImGui::Text("GPU : %s (%s)  |  %d / %d objets dessinés, %zu triangles  |  image : %.1f ms%s%s%s", gpuName.c_str(),
@@ -1221,6 +1458,8 @@ namespace {
             Node *node = selectedNode();
             if (!node || node->readOnly || showRender)
                 return;
+            if (animTime != 0.0 && selectionAnimated())
+                return; // drawn elsewhere by the animation: the gizmo edits the rest pose (t = 0)
             Point3D pivot;
             if (node->kind == NodeKind::Light && node->type() == "point") {
                 std::vector<double> v;
@@ -1548,7 +1787,7 @@ namespace {
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Clic : sélectionner\nGlisser : orbiter\nClic droit ou Maj + glisser : déplacer la vue\n"
                     "Molette : zoom\nF : cadrer la sélection\nC : caméra du fichier\nW / E / R : déplacer / tourner / échelle\n"
-                    "Ctrl pendant un glissement : pas fixe\nF1 : masquer l'interface\nCtrl + / Ctrl - / Ctrl 0 : taille de l'interface");
+                    "Ctrl pendant un glissement : pas fixe\nEspace : lecture / pause de l'animation\nF1 : masquer l'interface\nCtrl + / Ctrl - / Ctrl 0 : taille de l'interface");
             if (camera.exactScene)
                 ImGui::TextColored(ImVec4(1, 0.85f, 0.5f, 1), "Vue : caméra du fichier");
             ImGui::End();
@@ -1627,6 +1866,8 @@ namespace {
                     selected.reset();
                 if (ImGui::IsKeyPressed(ImGuiKey_F1))
                     uiHidden = !uiHidden;
+                if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && anim.animated)
+                    setPlaying(!playing);
                 if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd)))
                     setScaleChoice(scaleChoice == 0 ? std::min(SCALE_PRESET_COUNT - 1, 2) : scaleChoice + 1);
                 if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract)))
@@ -1652,6 +1893,7 @@ namespace {
         void frame(int fbWidth, int fbHeight)
         {
             auto start = std::chrono::steady_clock::now();
+            advanceAnimation();
             updateRenderTexture();
             applyUiScale();
             ImGui_ImplOpenGL3_NewFrame();
@@ -1676,6 +1918,7 @@ namespace {
                 rightPanel(w, h);
                 statusBar(w, h);
                 viewportToolbar();
+                timeline();
             } else {
                 ImGui::GetForegroundDrawList()->AddText(ImVec2(px(10), h - ImGui::GetFontSize() - px(8)),
                     IM_COL32(255, 255, 255, 110), "F1 : afficher l'interface");
@@ -1696,7 +1939,7 @@ namespace {
             viewport.setQuality(qualityWanted());
             if (!showRender || !renderTexture)
                 viewport.render(int(vx * sx), int((h - vy - vh) * sy), int(vw * sx), int(vh * sy), camera, selected,
-                    interacting);
+                    interacting, playing);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             lastFrameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         }
@@ -1778,6 +2021,9 @@ int main(int argc, char **argv)
     bool hideUi = false, simulateDrag = false;
     std::string gpuModeArg;
     int benchOrbit = 0;
+    double timeArg = 0.0;
+    bool playArg = false;
+    int benchAnim = 0;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--screenshot" && i + 1 < argc)
@@ -1806,6 +2052,12 @@ int main(int argc, char **argv)
             simulateDrag = true;
         else if (a == "--gpu-mode" && i + 1 < argc)
             gpuModeArg = argv[++i];
+        else if (a == "--time" && i + 1 < argc)
+            timeArg = std::atof(argv[++i]);
+        else if (a == "--play")
+            playArg = true;
+        else if (a == "--bench-anim" && i + 1 < argc)
+            benchAnim = std::atoi(argv[++i]);
         else if (a == "--bench-orbit" && i + 1 < argc)
             benchOrbit = std::atoi(argv[++i]);
         else if (a == "-h" || a == "--help") {
@@ -1910,6 +2162,10 @@ int main(int argc, char **argv)
         app.message = "Ouvrez une scène : tapez son chemin ou glissez un fichier .cfg sur la fenêtre.";
     if (!selectArg.empty())
         app.selected = pathFromString(selectArg);
+    if (timeArg > 0.0 && app.anim.animated)
+        app.setAnimTime(timeArg);
+    if (playArg)
+        app.setPlaying(true);
     if (gizmoArg == "rotate")
         app.gizmo.mode = Gizmo::Rotate;
     else if (gizmoArg == "scale")
@@ -1959,6 +2215,83 @@ int main(int argc, char **argv)
         GLint maxUniforms = 0;
         glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, &maxUniforms);
         std::cout << "GL_MAX_FRAGMENT_UNIFORM_COMPONENTS = " << maxUniforms << "\n";
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &fbo);
+        glDeleteRenderbuffers(1, &depth);
+        glDeleteTextures(1, &color);
+    } else if (benchAnim > 0) {
+        // Debug: cost of one playback frame (scene at the next time + upload + render), in ms.
+        int w = 1280, h = 720;
+        GLuint fbo = 0, color = 0, depth = 0;
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glGenTextures(1, &color);
+        glBindTexture(GL_TEXTURE_2D, color);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color, 0);
+        glGenRenderbuffers(1, &depth);
+        glBindRenderbuffer(GL_RENDERBUFFER, depth);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+        unsigned char pixel[4];
+        app.viewport.setQuality(app.qualityWanted());
+        app.playing = true;
+        app.viewport.render(0, 0, w, h, app.camera, app.selected);
+        double animateMs = 0, totalMs = 0, worst = 0;
+        for (int i = 0; i < benchAnim; ++i) {
+            auto t0 = std::chrono::steady_clock::now();
+            app.animTime = std::fmod((i + 1) / 30.0, app.anim.duration);
+            animateSceneView(app.doc, app.view, app.animTime);
+            app.viewport.moved();
+            auto t1 = std::chrono::steady_clock::now();
+            app.viewport.render(0, 0, w, h, app.camera, app.selected, false, true);
+            glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel); // waits for the GPU
+            auto t2 = std::chrono::steady_clock::now();
+            double frameMs = std::chrono::duration<double, std::milli>(t2 - t0).count();
+            animateMs += std::chrono::duration<double, std::milli>(t1 - t0).count();
+            totalMs += frameMs;
+            worst = std::max(worst, frameMs);
+        }
+        double morphMs = 0;
+        if (app.anim.morphs) {
+            const int runs = 5;
+            auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < runs; ++i) {
+                MeshCache scratch;
+                buildSceneView(app.doc, scratch, 0.37 * (i + 1), true, true);
+            }
+            morphMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / runs;
+        }
+        std::cout << "animation frame (" << (app.viewport.quality() ? "qualite" : "econome") << "): " << totalMs / benchAnim
+                  << " ms (matrices " << animateMs / benchAnim << " ms, worst frame " << worst << " ms), "
+                  << app.view.triangleCount << " triangles, background re-mesh of the morphs " << morphMs << " ms\n";
+        // The real playback path (advanceAnimation + background re-mesh + swap) for 1.5 s
+        app.animTime = 0.0;
+        app.playing = false;
+        app.setPlaying(true);
+        int frames = 0;
+        auto start = std::chrono::steady_clock::now();
+        while (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < 1.5) {
+            app.advanceAnimation();
+            app.viewport.render(0, 0, w, h, app.camera, app.selected, false, true);
+            glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            ++frames;
+        }
+        std::size_t morphTriangles = 0;
+        for (const DrawItem &it : app.view.items)
+            if (it.morphing)
+                morphTriangles += it.triangles.size() / (VERTEX_FLOATS * 3);
+        std::cout << "playback: " << frames << " frames in 1.5 s, " << app.morphSwaps << " deformed meshes swapped in, "
+                  << morphTriangles << " triangles in the deforming objects, t = " << app.animTime << " s\n";
+        if (!screenshotPath.empty()) {
+            // The view exactly as the playback left it (no rebuild), for a comparison with the CPU
+            app.playing = false;
+            if (app.morphJob.valid())
+                app.morphJob.wait();
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            screenshot(app, screenshotPath, false);
+        }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glDeleteFramebuffers(1, &fbo);
         glDeleteRenderbuffers(1, &depth);
@@ -2042,7 +2375,9 @@ int main(int argc, char **argv)
                 timeout = 0.5; // keep the text cursor blinking
             if (app.renderPending)
                 timeout = std::max(0.0, app.lastEditTime + 1.5 - now());
-            if (extraFrames > 0) {
+            if (app.playing && !app.iconified) {
+                glfwPollEvents(); // playback: one frame per screen refresh (vsync)
+            } else if (extraFrames > 0) {
                 glfwPollEvents();
                 --extraFrames;
             } else {
@@ -2072,6 +2407,8 @@ int main(int argc, char **argv)
 
     GLFWwindow *window = app.window;
     app.renderer.cancel();
+    if (app.morphJob.valid())
+        app.morphJob.wait();
     if (app.renderTexture)
         glDeleteTextures(1, &app.renderTexture);
     ImGui_ImplOpenGL3_Shutdown();

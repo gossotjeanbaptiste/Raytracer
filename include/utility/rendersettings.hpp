@@ -18,6 +18,13 @@ namespace RayTracer {
         std::vector<std::pair<std::string, int>> workers;
         bool ignoreCluster = false;
 
+        // Animation: "animate:" lines are evaluated at `time` (seconds). "animation: DURATION FPS"
+        // gives the length of the loop and the frame rate used by "--frames" and the editor.
+        double time = 0.0;
+        double animationDuration = 4.0;
+        double animationFps = 30.0;
+        bool animationDefined = false;
+
         // The editor can open scene pieces made for "include:" (no camera).
         bool requireCamera = true;
     };

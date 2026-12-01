@@ -1,5 +1,6 @@
 #include "editor/sceneview.hpp"
 #include "materials/image.hpp"
+#include "primitives/animation.hpp"
 #include "primitives/mandelbulb.hpp"
 #include "utility/factory.hpp"
 #include "utility/objloader.hpp"
@@ -175,9 +176,43 @@ namespace {
         });
     }
 
+    bool hasMorph(const Node &n)
+    {
+        for (const Line &l : n.prefix)
+            if (l.command == "animate" && !l.args.empty() && l.args[0] == "morph")
+                return true;
+        return false;
+    }
+
+    // The node with its "animate: morph" lines applied to its numbers at `time`.
+    bool morphedNode(const Node &n, double time, Node &out)
+    {
+        if (time == 0.0 || n.kind != NodeKind::Primitive || !hasMorph(n))
+            return false;
+        std::vector<RayTracer::Morph> morphs;
+        RayTracer::Transform unused;
+        for (const Line &l : n.prefix) {
+            std::string error;
+            if (l.command == "animate" && !l.args.empty() && l.args[0] == "morph")
+                RayTracer::Animation::applyLine(l.args, time, unused, morphs, error);
+        }
+        std::vector<double> v;
+        const auto *entry = RayTracer::defaultPrimitiveFactory().find(n.type());
+        std::string error;
+        if (morphs.empty() || !entry || !lineNumbers(n.head, v)
+            || !RayTracer::Animation::applyMorphs(morphs, entry->usage, time, v, error))
+            return false;
+        out = n;
+        for (std::size_t i = 0; i < v.size() && i < out.head.args.size(); ++i)
+            out.head.args[i] = formatNumber(v[i]);
+        out.head.markEdited();
+        return true;
+    }
+
     class Builder {
         public:
-            Builder(SceneView &view, MeshCache &cache) : view(view), cache(cache) {}
+            Builder(SceneView &view, MeshCache &cache, double time, bool preview, bool onlyMorphing)
+                : view(view), cache(cache), time(time), preview(preview), onlyMorphing(onlyMorphing) {}
 
             void nodes(const std::vector<Node> &list, const NodePath &parentPath, const Matrix4 &parent,
                 const MaterialView &inherited, bool inInclude)
@@ -192,6 +227,9 @@ namespace {
         private:
             SceneView &view;
             MeshCache &cache;
+            double time;
+            bool preview;
+            bool onlyMorphing;
 
         public:
             std::set<std::string> used; // cache entries used by this build (the others are dropped)
@@ -323,17 +361,21 @@ namespace {
                 return 0;
             }
 
-            void node(const Node &n, const NodePath &path, const Matrix4 &parent, const MaterialView &inherited,
+            void node(const Node &original, const NodePath &path, const Matrix4 &parent, const MaterialView &inherited,
                 bool inInclude)
             {
+                // Triangles in the rest pose; the morphs (which change the shape) at `time`.
+                Node morphCopy;
+                const Node &n = morphedNode(original, time, morphCopy) ? morphCopy : original;
                 Matrix4 toWorld = parent * nodeMatrix(n);
                 switch (n.kind) {
                     case NodeKind::Setting:
-                        if (!inInclude)
+                        if (!inInclude && !onlyMorphing)
                             setting(n);
                         return;
                     case NodeKind::Light:
-                        light(n, path);
+                        if (!onlyMorphing)
+                            light(n, path);
                         return;
                     case NodeKind::Group:
                         nodes(n.children, path, toWorld, material(n, inherited, toWorld), inInclude);
@@ -342,10 +384,12 @@ namespace {
                         nodes(n.children, path, toWorld, material(n, inherited, toWorld), true);
                         return;
                     case NodeKind::Obj:
-                        obj(n, path, toWorld, inherited);
+                        if (!onlyMorphing)
+                            obj(n, path, toWorld, inherited);
                         return;
                     case NodeKind::Primitive:
-                        primitive(n, path, toWorld, inherited);
+                        if (!onlyMorphing || hasMorph(n))
+                            primitive(n, path, toWorld, inherited);
                         return;
                     case NodeKind::Orphan:
                         return;
@@ -441,6 +485,9 @@ namespace {
                 // Built in unit space and placed afterwards: only the shape parameters matter.
                 std::string key = n.type() == "mandelbulb" && n.head.args.size() > 5
                     ? "mandelbulb|" + n.head.args[4] + "|" + n.head.args[5] : n.type();
+                bool coarse = preview && hasMorph(n);
+                if (coarse)
+                    key += "|preview";
                 used.insert("implicit|" + key);
                 auto it = cache.implicitMeshes.find(key);
                 if (it != cache.implicitMeshes.end())
@@ -455,7 +502,7 @@ namespace {
                     auto *bulb = dynamic_cast<RayTracer::Mandelbulb *>(object.get());
                     if (bulb)
                         data = surfaceNets([bulb](const Vector3D &q) { return bulb->distanceEstimate(q) - 0.004; },
-                            Vector3D(-1.25, -1.25, -1.25), Vector3D(1.25, 1.25, 1.25), 96);
+                            Vector3D(-1.25, -1.25, -1.25), Vector3D(1.25, 1.25, 1.25), coarse ? 56 : 96);
                 }
                 return cache.implicitMeshes.emplace(key, std::move(data)).first->second;
             }
@@ -560,11 +607,17 @@ namespace {
                     m.mesh(implicitMesh(n, created.object), Point3D(v[0], v[1], v[2]), v[3]);
                 }
                 finishItem(item, v, colorIndexFromUsage(entry->usage), mat);
+                item.morphing = hasMorph(n);
                 addItem(std::move(item));
             }
 
             void addItem(DrawItem item)
             {
+                item.restBounds = item.bounds;
+                for (int k = 0; k < 3; ++k) {
+                    item.restPlanePoint[k] = item.planePoint[k];
+                    item.restPlaneNormal[k] = item.planeNormal[k];
+                }
                 if (!item.unbounded)
                     view.bounds.expand(item.bounds);
                 view.items.push_back(std::move(item));
@@ -572,17 +625,103 @@ namespace {
     };
 }
 
-SceneView Editor::buildSceneView(const Document &doc, MeshCache &cache)
+SceneView Editor::buildSceneView(const Document &doc, MeshCache &cache, double time, bool preview, bool onlyMorphing)
 {
     SceneView view;
-    Builder builder(view, cache);
+    Builder builder(view, cache, time, preview, onlyMorphing);
     builder.nodes(doc.roots, {}, Matrix4::identity(), MaterialView(), false);
+    if (onlyMorphing)
+        return view; // partial view: the cache is shared with full builds, nothing is dropped
+    if (time != 0.0)
+        animateSceneView(doc, view, time);
     // Drop meshes no longer used (deleted objects, old fractal parameters): no unbounded growth.
     for (auto it = cache.objFiles.begin(); it != cache.objFiles.end();)
         it = builder.used.count("obj|" + it->first) ? std::next(it) : cache.objFiles.erase(it);
     for (auto it = cache.implicitMeshes.begin(); it != cache.implicitMeshes.end();)
         it = builder.used.count("implicit|" + it->first) ? std::next(it) : cache.implicitMeshes.erase(it);
     return view;
+}
+
+bool Editor::animateSceneView(const Document &doc, SceneView &view, double time)
+{
+    // Movement of every node: (world matrix at `time`) * (world matrix at rest)^-1
+    std::map<NodePath, Matrix4> motion;
+    std::function<void(const std::vector<Node> &, const NodePath &, const Matrix4 &, const Matrix4 &)> walk =
+        [&](const std::vector<Node> &list, const NodePath &parentPath, const Matrix4 &rest, const Matrix4 &current) {
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                Node morphCopy;
+                const Node &n = morphedNode(list[i], time, morphCopy) ? morphCopy : list[i];
+                if (n.kind == NodeKind::Light || n.kind == NodeKind::Setting || n.kind == NodeKind::Orphan)
+                    continue;
+                NodePath path = parentPath;
+                path.push_back(static_cast<int>(i));
+                Matrix4 r = rest * nodeMatrix(n), c = current * nodeMatrix(n, time);
+                if (n.kind == NodeKind::Primitive || n.kind == NodeKind::Obj)
+                    motion[path] = c * r.inverseAffine();
+                else
+                    walk(n.children, path, r, c);
+            }
+        };
+    walk(doc.roots, {}, Matrix4::identity(), Matrix4::identity());
+
+    bool anyMoving = false;
+    view.bounds = RayTracer::AABB();
+    for (DrawItem &item : view.items) {
+        auto it = motion.find(item.path);
+        Matrix4 m = it != motion.end() ? it->second : Matrix4::identity();
+        item.moving = false;
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) {
+                item.model[i * 4 + j] = float(m.m[i][j]);
+                item.moving |= std::abs(m.m[i][j] - (i == j ? 1.0 : 0.0)) > 1e-12;
+            }
+        Matrix4 nm = m.inverseAffine().transposed();
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                item.modelNormal[i * 3 + j] = float(nm.m[i][j]);
+        anyMoving |= item.moving;
+        // Current bounds: the 8 corners of the rest box, moved
+        item.bounds = RayTracer::AABB();
+        const RayTracer::AABB &b = item.restBounds;
+        if (b.min.x <= b.max.x)
+            for (int c = 0; c < 8; ++c)
+                item.bounds.expand(m.transformPoint(Point3D(c & 1 ? b.max.x : b.min.x, c & 2 ? b.max.y : b.min.y,
+                    c & 4 ? b.max.z : b.min.z)));
+        if (item.planar) {
+            Point3D p = m.transformPoint(Point3D(item.restPlanePoint[0], item.restPlanePoint[1], item.restPlanePoint[2]));
+            Vector3D n = normalized(nm.transformVector(
+                Vector3D(item.restPlaneNormal[0], item.restPlaneNormal[1], item.restPlaneNormal[2])));
+            item.planePoint[0] = float(p.x); item.planePoint[1] = float(p.y); item.planePoint[2] = float(p.z);
+            item.planeNormal[0] = float(n.x); item.planeNormal[1] = float(n.y); item.planeNormal[2] = float(n.z);
+        }
+        if (!item.unbounded)
+            view.bounds.expand(item.bounds);
+    }
+    return anyMoving;
+}
+
+AnimationInfo Editor::animationInfo(const Document &doc)
+{
+    AnimationInfo info;
+    std::function<void(const std::vector<Node> &, bool)> walk = [&](const std::vector<Node> &list, bool included) {
+        for (const Node &n : list) {
+            for (const Line &l : n.prefix)
+                if (l.command == "animate") {
+                    info.animated = true;
+                    info.morphs |= !l.args.empty() && l.args[0] == "morph";
+                }
+            std::vector<double> v;
+            if (!included && n.kind == NodeKind::Setting && n.type() == "animation" && lineNumbers(n.head, v)
+                && v.size() == 2 && v[0] > 0 && v[1] >= 1) {
+                info.duration = v[0];
+                info.fps = v[1];
+                info.defined = true;
+            }
+            walk(n.children, included || n.kind == NodeKind::Include);
+        }
+    };
+    walk(doc.roots, false);
+    return info;
 }
 
 // ---------------- Surface nets ----------------
@@ -699,14 +838,30 @@ std::vector<float> Editor::surfaceNets(const std::function<double(const Vector3D
 
 // ---------------- Picking ----------------
 
-std::optional<NodePath> Editor::pick(const SceneView &view, const double origin[3], const double direction[3])
+std::optional<NodePath> Editor::pick(const SceneView &view, const double worldOrigin[3], const double worldDirection[3])
 {
     double best = 1e30;
     std::optional<NodePath> result;
-    RayTracer::Ray ray(Point3D(origin[0], origin[1], origin[2]), Vector3D(direction[0], direction[1], direction[2]));
+    RayTracer::Ray ray(Point3D(worldOrigin[0], worldOrigin[1], worldOrigin[2]),
+        Vector3D(worldDirection[0], worldDirection[1], worldDirection[2]));
     for (const DrawItem &item : view.items) {
         if (!item.unbounded && item.bounds.intersect(ray, best) < 0.0)
             continue; // quick rejection with the bounding box
+        // Animated item: the triangles are in the rest pose, the ray goes there instead
+        // (same distances along the ray: the movement is affine).
+        double origin[3] = {worldOrigin[0], worldOrigin[1], worldOrigin[2]};
+        double direction[3] = {worldDirection[0], worldDirection[1], worldDirection[2]};
+        if (item.moving) {
+            Matrix4 m;
+            for (int i = 0; i < 4; ++i)
+                for (int j = 0; j < 4; ++j)
+                    m.m[i][j] = item.model[i * 4 + j];
+            Matrix4 inv = m.inverseAffine();
+            Point3D o = inv.transformPoint(Point3D(origin[0], origin[1], origin[2]));
+            Vector3D d = inv.transformVector(Vector3D(direction[0], direction[1], direction[2]));
+            origin[0] = o.x; origin[1] = o.y; origin[2] = o.z;
+            direction[0] = d.x; direction[1] = d.y; direction[2] = d.z;
+        }
         const std::vector<float> &t = item.triangles;
         for (std::size_t i = 0; i + 3 * VERTEX_FLOATS <= t.size(); i += 3 * VERTEX_FLOATS) {
             // Moller-Trumbore

@@ -15,7 +15,8 @@ namespace {
 
     bool isSetting(const std::string &cmd)
     {
-        return cmd == "camera" || cmd == "antialiasing" || cmd == "background" || cmd == "cluster";
+        return cmd == "camera" || cmd == "antialiasing" || cmd == "background" || cmd == "cluster"
+            || cmd == "animation";
     }
 
     std::string trim(const std::string &s)
@@ -133,7 +134,7 @@ namespace {
             void dispatch(Line line)
             {
                 const std::string &cmd = line.command;
-                if (cmd == "transform" || cmd == "material") {
+                if (cmd == "transform" || cmd == "material" || cmd == "animate") {
                     pendingPrefix.push_back(std::move(line));
                 } else if (cmd == "group") {
                     stack.back()->push_back(makeNode(NodeKind::Group, std::move(line), true));

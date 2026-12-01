@@ -23,6 +23,8 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aLocal;
 layout(location = 3) in vec3 aLocalNormal;
 uniform mat4 uViewProj;
+uniform mat4 uModel;      // animation: rest pose -> current position (identity when still)
+uniform mat3 uModelNormal;
 uniform int uUsePre;      // mirror pass: positions reflected by uPre, shading stays at the original place
 uniform mat4 uPre;
 uniform int uUseClip;
@@ -33,15 +35,16 @@ out vec3 vLocal;
 out vec3 vLocalNormal;
 void main()
 {
-    vPos = aPos;
-    vNormal = aNormal;
-    vLocal = aLocal;
+    vec4 world = uModel * vec4(aPos, 1.0);
+    vPos = world.xyz;
+    vNormal = uModelNormal * aNormal;
+    vLocal = aLocal;          // material space moves with the object
     vLocalNormal = aLocalNormal;
     if (uUsePre == 1)
-        gl_Position = uViewProj * (uPre * vec4(aPos, 1.0));
+        gl_Position = uViewProj * (uPre * world);
     else
-        gl_Position = uViewProj * vec4(aPos, 1.0);
-    gl_ClipDistance[0] = uUseClip == 1 ? dot(vec4(aPos, 1.0), uClipPlane) : 1.0;
+        gl_Position = uViewProj * world;
+    gl_ClipDistance[0] = uUseClip == 1 ? dot(world, uClipPlane) : 1.0;
 }
 )";
 
@@ -341,9 +344,10 @@ void main()
     const char *DEPTH_VERTEX_SHADER = R"(#version 330 core
 layout(location = 0) in vec3 aPos;
 uniform mat4 uMat;
+uniform mat4 uModel;
 void main()
 {
-    gl_Position = uMat * vec4(aPos, 1.0);
+    gl_Position = uMat * (uModel * vec4(aPos, 1.0));
 }
 )";
 
@@ -673,7 +677,7 @@ void Viewport::setQuality(bool quality)
     qualityMode = quality;
     lightingDirty = true;
     if (!quality)
-        releaseQuality(); // économe allocates nothing
+        releaseQuality(); // Ã©conome allocates nothing
 }
 
 GLuint Viewport::texture(const std::string &path)
@@ -742,6 +746,37 @@ void Viewport::upload(const SceneView &sceneView)
     glBindVertexArray(0);
 }
 
+void Viewport::moved()
+{
+    lightingDirty = true;
+}
+
+void Viewport::reupload(std::size_t index)
+{
+    if (index >= gpuItems.size())
+        return;
+    GpuItem &g = gpuItems[index];
+    const DrawItem &item = *g.item;
+    if (!g.vao) {
+        glGenVertexArrays(1, &g.vao);
+        glGenBuffers(1, &g.vbo);
+        glBindVertexArray(g.vao);
+        glBindBuffer(GL_ARRAY_BUFFER, g.vbo);
+        const GLsizei stride = VERTEX_FLOATS * sizeof(float);
+        for (GLuint a = 0; a < 4; ++a) {
+            glVertexAttribPointer(a, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void *>(a * 3 * sizeof(float)));
+            glEnableVertexAttribArray(a);
+        }
+    }
+    glBindVertexArray(g.vao);
+    glBindBuffer(GL_ARRAY_BUFFER, g.vbo);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(item.triangles.size() * sizeof(float)),
+        item.triangles.empty() ? nullptr : item.triangles.data(), GL_STATIC_DRAW);
+    g.vertexCount = static_cast<GLsizei>(item.triangles.size() / VERTEX_FLOATS);
+    glBindVertexArray(0);
+    lightingDirty = true;
+}
+
 // ---------------- Drawing ----------------
 
 void Viewport::drawItem(const GpuItem &g, const Pass &pass) const
@@ -763,7 +798,21 @@ void Viewport::drawItem(const GpuItem &g, const Pass &pass) const
     glUniform1i(glGetUniformLocation(program, "uMapping"), item.mapping);
     glUniform1f(glGetUniformLocation(program, "uUvScale"), item.uvScale);
     glUniform3fv(glGetUniformLocation(program, "uPivot"), 1, item.pivot);
-    glUniformMatrix3fv(glGetUniformLocation(program, "uMatNormal"), 1, GL_TRUE, item.materialToWorldNormal);
+    glUniformMatrix4fv(glGetUniformLocation(program, "uModel"), 1, GL_TRUE, item.model);
+    glUniformMatrix3fv(glGetUniformLocation(program, "uModelNormal"), 1, GL_TRUE, item.modelNormal);
+    if (item.moving) {
+        // Normal maps: material space -> rest world -> current world
+        float m[9];
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) {
+                m[i * 3 + j] = 0.0f;
+                for (int k = 0; k < 3; ++k)
+                    m[i * 3 + j] += item.modelNormal[i * 3 + k] * item.materialToWorldNormal[k * 3 + j];
+            }
+        glUniformMatrix3fv(glGetUniformLocation(program, "uMatNormal"), 1, GL_TRUE, m);
+    } else {
+        glUniformMatrix3fv(glGetUniformLocation(program, "uMatNormal"), 1, GL_TRUE, item.materialToWorldNormal);
+    }
     glUniform1i(glGetUniformLocation(program, "uHasNormalMap"), g.normalMap ? 1 : 0);
     glUniform1f(glGetUniformLocation(program, "uNormalStrength"), item.normalStrength);
     // Reflections: mirror texture for planes (main pass only), environment map for the others
@@ -922,10 +971,12 @@ void Viewport::shadowPasses(const float viewProj[16], int layer, GLuint depthArr
     auto depthItems = [&](bool opaque) {
         glUseProgram(depthProgram);
         glUniformMatrix4fv(glGetUniformLocation(depthProgram, "uMat"), 1, GL_TRUE, viewProj);
+        GLint model = glGetUniformLocation(depthProgram, "uModel");
         for (const GpuItem &g : gpuItems) {
             float a = g.item->color[3];
             if (g.vertexCount == 0 || g.analyticShadow || (opaque ? a < 0.999f : (a >= 0.999f || a <= 0.0f)))
                 continue;
+            glUniformMatrix4fv(model, 1, GL_TRUE, g.item->model);
             glBindVertexArray(g.vao);
             glDrawArrays(GL_TRIANGLES, 0, g.vertexCount);
         }
@@ -961,6 +1012,7 @@ void Viewport::shadowPasses(const float viewProj[16], int layer, GLuint depthArr
             if (g.vertexCount == 0 || g.analyticShadow || a >= 0.999f || a <= 0.0f)
                 continue;
             glUniform1f(glGetUniformLocation(transmitProgram, "uTransmit"), 1.0f - a);
+            glUniformMatrix4fv(glGetUniformLocation(transmitProgram, "uModel"), 1, GL_TRUE, g.item->model);
             glBindVertexArray(g.vao);
             glDrawArrays(GL_TRIANGLES, 0, g.vertexCount);
         }
@@ -1280,7 +1332,7 @@ bool Viewport::ensureMsaa(int width, int height)
 // ---------------- Main view ----------------
 
 void Viewport::render(int x, int y, int width, int height, const OrbitCamera &camera,
-    const std::optional<NodePath> &selection, bool interacting)
+    const std::optional<NodePath> &selection, bool interacting, bool animating)
 {
     if (width <= 0 || height <= 0 || !view)
         return;
@@ -1307,9 +1359,16 @@ void Viewport::render(int x, int y, int width, int height, const OrbitCamera &ca
 
     GLint target = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
-    if (qualityMode && lightingDirty && !interacting)
-        updateLighting(); // shadows / environment maps follow the scene, not the camera
-    lastStats.lightingPending = qualityMode && lightingDirty;
+    if (qualityMode && lightingDirty && !interacting) {
+        if (animating) {
+            // Playback: the shadows follow the objects (cheap), the environment maps wait for the
+            // end of the playback (lightingDirty stays set).
+            renderShadows();
+        } else {
+            updateLighting(); // shadows / environment maps follow the scene, not the camera
+        }
+    }
+    lastStats.lightingPending = qualityMode && lightingDirty && !animating;
     if (qualityMode)
         renderMirrors(width, height, viewProj, eye, f); // mirror images follow the camera
     else
@@ -1366,6 +1425,8 @@ void Viewport::render(int x, int y, int width, int height, const OrbitCamera &ca
             glUniform4fv(glGetUniformLocation(program, "uColor"), 1, yellow);
             glUniform1i(glGetUniformLocation(program, "uUnlit"), 1);
             glUniform1i(glGetUniformLocation(program, "uUsePre"), 0);
+            static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            glUniformMatrix4fv(glGetUniformLocation(program, "uModel"), 1, GL_TRUE, identity);
             glBindVertexArray(boxVao);
             glBindBuffer(GL_ARRAY_BUFFER, boxVbo);
             glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(lines.size() * sizeof(float)), lines.data(), GL_STATIC_DRAW);

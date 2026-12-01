@@ -55,9 +55,16 @@ namespace Editor {
     // ---------- Geometry (same rules as the raytracer) ----------
     // Point around which the node's rotations / scales happen (factory pivot, obj position, group pivot).
     bool nodePivot(const Node &node, Math::Point3D &pivot);
-    // Matrix of the node's own "transform:" lines (identity if none).
-    Math::Matrix4 nodeMatrix(const Node &node);
-    // Product of the matrices of all the ancestors (identity for a root node).
+    // Matrix of the node's own "transform:" lines, plus its "animate:" lines evaluated at `time`
+    // (identity if none). At time 0 the animations are at rest: the gizmo and every edit work
+    // on that rest pose, so an edit never bakes the animation into the transform lines.
+    Math::Matrix4 nodeMatrix(const Node &node, double time = 0.0);
+    // True if the node or one of its children has "animate:" lines.
+    bool isAnimated(const Node &node);
+    bool isAnimated(const Document &doc);
+    // "animate: morph" arguments suited to the node (Mandelbulb: power, others: their size).
+    std::vector<std::string> defaultMorphArgs(const Node &node);
+    // Product of the rest-pose matrices of all the ancestors (identity for a root node).
     Math::Matrix4 parentMatrix(const Document &doc, const NodePath &path);
 
     // Moves a node by `worldDelta` (world units). Returns false if the node cannot move.

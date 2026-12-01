@@ -44,6 +44,18 @@ namespace Editor {
         bool planar = false;
         float planePoint[3] = {0, 0, 0};
         float planeNormal[3] = {0, 1, 0};
+
+        // Animation. `triangles` stay in the rest pose (t = 0, "animate:" lines at rest); the
+        // movement at the current time is `model` (rest world -> current world, row major),
+        // applied by the GPU. `bounds`, `planePoint` and `planeNormal` are the current ones,
+        // the rest values are kept to recompute them at another time.
+        float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        float modelNormal[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; // inverse transpose of the linear part
+        bool moving = false;            // model != identity
+        bool morphing = false;          // "animate: morph": the triangles themselves depend on the time
+        RayTracer::AABB restBounds;
+        float restPlanePoint[3] = {0, 0, 0};
+        float restPlaneNormal[3] = {0, 1, 0};
     };
 
     struct ViewLight {
@@ -83,7 +95,28 @@ namespace Editor {
         void clear() { objFiles.clear(); implicitMeshes.clear(); imageColors.clear(); }
     };
 
-    SceneView buildSceneView(const Document &doc, MeshCache &cache);
+    // `time`: the "animate:" lines are evaluated at this time (seconds), like the raytracer with
+    // RenderSettings::time. `preview`: coarser fractal meshes (while an animation plays, a
+    // deforming Mandelbulb is re-meshed at every frame).
+    // `onlyMorphing`: only the items whose triangles depend on the time (used to re-mesh them in
+    // the background while the rest of the scene just moves with `animateSceneView`).
+    SceneView buildSceneView(const Document &doc, MeshCache &cache, double time = 0.0, bool preview = false,
+        bool onlyMorphing = false);
+
+    // Moves the items of a view to `time` without rebuilding them (rigid animations only):
+    // fills `model`, `moving`, the current bounds / planes and the view bounds. Cheap: only
+    // matrices, no triangles. Returns true if something moves.
+    bool animateSceneView(const Document &doc, SceneView &view, double time);
+
+    // Animation settings of a document ("animation: DURATION FPS", defaults otherwise).
+    struct AnimationInfo {
+        bool animated = false;  // at least one "animate:" line
+        bool morphs = false;    // at least one "animate: morph" line (geometry re-built over time)
+        double duration = 4.0;
+        double fps = 30.0;
+        bool defined = false;   // the scene has an "animation:" line
+    };
+    AnimationInfo animationInfo(const Document &doc);
 
     // Closest object hit by a world-space ray (viewport picking).
     std::optional<NodePath> pick(const SceneView &view, const double origin[3], const double direction[3]);

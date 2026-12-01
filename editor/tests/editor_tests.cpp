@@ -7,6 +7,7 @@
 #include "editor/orbitcamera.hpp"
 #include "editor/renderjob.hpp"
 #include "editor/sceneview.hpp"
+#include "primitives/animation.hpp"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -317,6 +318,118 @@ static int renderToFile(const std::string &scene, const std::string &out)
     return 0;
 }
 
+static const char *ANIMATED_SCENE =
+    "camera: 0 2 -8 50 320 180 0 0 0\n"
+    "animation: 4 24\n"
+    "ambient: 0.3 255 255 255\n"
+    "# spinning\n"
+    "transform: translate 0 1 0\n"
+    "animate: rotate 0 90 0\n"
+    "animate: oscillate 0 0.5 0 2   # bounce\n"
+    "sphere: 2 0 0 0.5 200 50 50\n"
+    "animate: rotate 0 -45 0\n"
+    "group: 0 0 0\n"
+    "    sphere: 3 0 0 0.25 50 50 200\n"
+    "end:\n"
+    "animate: morph power 3 4\n"
+    "mandelbulb: -3 1 0 1 8 4 230 160 90\n";
+
+static void testAnimation()
+{
+    // Engine: at rest at t = 0, and the expected movement later
+    RayTracer::Transform t0, t1;
+    std::vector<RayTracer::Morph> morphs;
+    std::string error;
+    bool ok = RayTracer::Animation::applyLine({"rotate", "0", "45", "0"}, 0.0, t0, morphs, error)
+        && RayTracer::Animation::applyLine({"rotate", "0", "45", "0"}, 2.0, t1, morphs, error);
+    Math::Matrix4 m0 = t0.matrix(), m1 = t1.matrix();
+    Math::Point3D p1 = m1.transformPoint(Math::Point3D(1, 0, 0));
+    check(ok && dist(m0.transformPoint(Math::Point3D(1, 2, 3)), Math::Point3D(1, 2, 3)) < 1e-12
+        && std::abs(p1.x) < 1e-9 && std::abs(std::abs(p1.z) - 1) < 1e-9,
+        "animate: rotate is at rest at t = 0 and turns 90 degrees in 2 s at 45 deg/s");
+    std::vector<double> values = {0, 0, 0, 1, 8, 4, 230, 160, 90};
+    morphs.clear();
+    RayTracer::Animation::applyLine({"morph", "power", "3", "4"}, 0.0, t0, morphs, error);
+    bool atRest = RayTracer::Animation::applyMorphs(morphs, "x y z scale power iterations r g b [alpha]", 0.0, values, error)
+        && values[4] == 8.0;
+    bool half = RayTracer::Animation::applyMorphs(morphs, "x y z scale power iterations r g b [alpha]", 2.0, values, error)
+        && std::abs(values[4] - 3.0) < 1e-12;
+    std::string unknown;
+    bool refused = !RayTracer::Animation::applyMorphs({RayTracer::Morph{"nope", 1, 1}}, "x y z radius r g b [alpha]", 1.0,
+        values, unknown) && !unknown.empty();
+    check(atRest && half && refused, "animate: morph goes to the target at half the period, unknown parameters refused");
+
+    // Parser: valid scene, morph refused on a group, bad period refused
+    std::string text = ANIMATED_SCENE;
+    check(validateSceneText(text, "_anim.cfg", error), "the engine parser accepts 'animate:' and 'animation:' lines");
+    check(!validateSceneText("camera: 0 0 -5 60 64 64\nanimate: morph radius 2 1\ngroup:\nsphere: 0 0 0 1 255 0 0\nend:\n",
+              "_anim.cfg", error)
+            && !validateSceneText("camera: 0 0 -5 60 64 64\nanimate: oscillate 0 1 0 0\nsphere: 0 0 0 1 255 0 0\n",
+                "_anim.cfg", error),
+        "'animate: morph' on a group and a zero period are refused");
+    check(!validateSceneText("camera: 0 0 -5 60 64 64\nanimate: morph power 20 4\nmandelbulb: 0 0 0 1 8 4 255 0 0\n",
+              "_anim.cfg", error) && error.find("target") != std::string::npos,
+        "a morph target outside the primitive's range is refused at load time, not at t = PERIOD / 2");
+
+    // Document: lossless round trip, animate lines kept as prefix lines
+    Document doc = docFromText(text);
+    check(doc.serialize() == text, "round trip of a scene with 'animate:' lines is byte-identical");
+    AnimationInfo info = animationInfo(doc);
+    check(info.animated && info.morphs && info.defined && info.duration == 4.0 && info.fps == 24.0,
+        "animation info: animated, morphs, duration 4 s at 24 fps");
+
+    // View: the GPU movement (rest triangles + model) puts the objects where the raytracer does
+    MeshCache cache;
+    SceneView rest = buildSceneView(doc, cache);
+    SceneView moved = buildSceneView(doc, cache, 1.0);
+    Math::Point3D c0 = centerOf(rest, {3}), c1 = centerOf(moved, {3});
+    // sphere at (2, 0, 0) + translate (0, 1, 0), pivot = centre: at t = 1 the rotation of 90
+    // degrees around its own centre leaves it in place and the bounce lifts it by 0.5 * sin(pi) = 0.
+    // At t = 0.5: lifted by 0.5 * sin(pi / 2) = 0.5.
+    SceneView half05 = buildSceneView(doc, cache, 0.5);
+    Math::Point3D c05 = centerOf(half05, {3});
+    bool sphereOk = dist(c0, Math::Point3D(2, 1, 0)) < 0.02 && dist(c1, Math::Point3D(2, 1, 0)) < 0.02
+        && dist(c05, Math::Point3D(2, 1.5, 0)) < 0.02;
+    // moon in a group rotating at -45 deg/s around the origin: at t = 2, (3, 0, 0) -> (0, 0, -3) or (0, 0, 3)
+    SceneView two = buildSceneView(doc, cache, 2.0);
+    Math::Point3D moon = centerOf(two, {4, 0});
+    bool moonOk = std::abs(moon.x) < 0.02 && std::abs(std::abs(moon.z) - 3) < 0.02 && std::abs(moon.y) < 0.02;
+    // The same moon through the rest view moved with animateSceneView (what the playback does)
+    animateSceneView(doc, rest, 2.0);
+    Math::Point3D moon2 = centerOf(rest, {4, 0});
+    check(sphereOk && moonOk && dist(moon, moon2) < 1e-6,
+        "animated positions: bounce of the sphere, orbit of the grouped moon, playback == rebuild");
+
+    // Picking follows the movement: the moon at t = 2 is found where it is now
+    double o[3] = {moon.x, moon.y + 5, moon.z}, d[3] = {0, -1, 0};
+    std::optional<NodePath> hit = pick(two, o, d);
+    check(hit && *hit == NodePath({4, 0}), "picking finds the moon at its animated position");
+
+    // Morph: the fractal mesh changes with the time, the rest mesh stays cached
+    SceneView morphed = buildSceneView(doc, cache, 2.0, true, true);
+    bool onlyBulb = morphed.items.size() == 1 && morphed.items[0].path == NodePath({5}) && morphed.items[0].morphing;
+    std::size_t restTriangles = 0;
+    for (const DrawItem &it : buildSceneView(doc, cache).items)
+        if (it.path == NodePath({5}))
+            restTriangles = it.triangles.size();
+    check(onlyBulb && !morphed.items[0].triangles.empty() && morphed.items[0].triangles.size() != restTriangles,
+        "background re-mesh builds only the deforming Mandelbulb, with another shape");
+
+    // Editing: the gizmo rewrites the rest pose before the animation lines
+    Node *sphere = findNode(doc, {3});
+    Math::Matrix4 r = Math::Matrix4::rotation(Math::Vector3D(0, 30, 0));
+    bool changed = sphere && setRotationScale(*sphere, r, Math::Vector3D(1, 1, 1));
+    std::size_t rotateIndex = 99, animateIndex = 99;
+    for (std::size_t i = 0; sphere && i < sphere->prefix.size(); ++i) {
+        if (sphere->prefix[i].command == "transform" && sphere->prefix[i].args[0] == "rotate" && rotateIndex == 99)
+            rotateIndex = i;
+        if (sphere->prefix[i].command == "animate" && animateIndex == 99)
+            animateIndex = i;
+    }
+    check(changed && rotateIndex < animateIndex && sphere->prefix.size() == 4,
+        "gizmo rotation written before the 'animate:' lines, which are kept");
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && std::string(argv[1]) == "--render")
@@ -330,6 +443,7 @@ int main(int argc, char **argv)
     testCacheWhileMoving();
     testCameraSync();
     testFrustumCulling();
+    testAnimation();
     if (argc == 3 && std::string(argv[1]) == "--restart-test")
         testRendererRestart(argv[2], std::string(argv[2]) + ".cli.ppm");
     std::cout << (failures ? std::to_string(failures) + " test(s) failed\n" : std::string("all tests passed\n"));

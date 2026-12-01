@@ -46,12 +46,18 @@ namespace Editor {
             // Must be called after every rebuild of the SceneView (it keeps pointers into it).
             void upload(const SceneView &view);
             void setQuality(bool quality);
+            // The items of the uploaded view moved (animateSceneView): shadows follow.
+            void moved();
+            // The triangles of item `index` of the uploaded view changed (re-meshed morph).
+            void reupload(std::size_t index);
             bool quality() const { return qualityMode; }
             // Draws inside the given rectangle (OpenGL pixels, origin bottom-left) of the
             // framebuffer currently bound. While `interacting` (drag in progress) shadows and
             // environment maps keep their previous state and are refreshed afterwards.
+            // While `animating` (playback), only the shadows follow the objects at every frame;
+            // the environment maps are refreshed when the playback stops.
             void render(int x, int y, int width, int height, const OrbitCamera &camera,
-                const std::optional<NodePath> &selection, bool interacting = false);
+                const std::optional<NodePath> &selection, bool interacting = false, bool animating = false);
             void releaseTextures();
             const Stats &stats() const { return lastStats; }
 
