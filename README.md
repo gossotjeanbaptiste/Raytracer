@@ -149,9 +149,9 @@ Dans la scène rendue par la machine principale, une ligne par worker : `cluster
 
 Pour mesurer le gain du partitionnement de l'espace : `RAYTRACER_NO_BVH=1 ./raytracer scene.cfg` désactive le BVH (le temps de rendu est affiché à la fin).
 
-## 🖌️ Éditeur de scènes (en cours)
+## 🖌️ Éditeur de scènes
 
-Un éditeur graphique (GLFW + Dear ImGui + OpenGL 3.3) est dans [editor/](editor/). Le viewport est **rasterisé par le GPU**, ce qui coûte très peu même sur un GPU intégré. Le raytracer reste sur le CPU.
+Un éditeur graphique (GLFW + Dear ImGui + OpenGL 3.3) est dans [editor/](editor/). Le viewport est **rasterisé par le GPU**, ce qui coûte très peu même sur un GPU intégré ; le raytracer, lui, tourne sur le CPU et seulement à la demande.
 
 ```bash
 cmake -S editor -B editor/build              # télécharge GLFW et ImGui la première fois
@@ -159,10 +159,15 @@ cmake --build editor/build --config Release
 editor/bin/raytracer_editor scenes/epic.cfg   # ou glisser un .cfg sur la fenêtre
 ```
 
-- **Contrôles** : clic gauche pour orbiter, clic droit / molette pour déplacer, molette pour zoomer, `F` pour cadrer la sélection, `C` pour revenir à la caméra du fichier, `Ctrl+S` pour enregistrer.
-- **Fichiers** : le `.cfg` est lu et réécrit à l'identique ; seules les lignes modifiées changent, et les commentaires sont conservés. Le fichier est validé par le parser du raytracer avant d'être enregistré.
-- **Économie d'énergie** : la fenêtre ne redessine que lorsque quelque chose change, avec la synchronisation verticale activée. Au repos, elle ne consomme quasiment rien. Le GPU est détecté au démarrage ; sur un GPU intégré, le viewport reste en mode économe.
-- **Pas encore fait** : édition dans un inspecteur, gizmo de déplacement, lancement du raytracer depuis l'éditeur, maillage du tanglecube et de la Mandelbulb (affichés en boîtes), textures dans le viewport.
+- **Viewport** : mêmes positions, transformations, couleurs et éclairage que le raytracer (sans ombres ni reflets), avec les textures (damier, Perlin, images, normal maps) et un maillage du tanglecube et de la Mandelbulb.
+- **Sélection** : clic dans la vue ou dans la liste de gauche.
+- **Gizmo** : `W` déplacer, `E` tourner, `R` mettre à l'échelle. `Ctrl` pendant le glissement donne des pas fixes (0,1 ou 15°). La rotation et l'échelle sont réécrites en lignes `transform: scale` puis `transform: rotate`.
+- **Inspecteur** : tous les paramètres de l'objet sélectionné (position, rayon, couleur...), ses lignes `transform:` et `material:` (ajout, suppression, type, valeurs, fichier de texture), la caméra (« Prendre la vue actuelle »).
+- **Scène** : ajouter (toutes les primitives, lumières, groupe), dupliquer (`Ctrl+D`), supprimer (`Suppr`), annuler / rétablir (`Ctrl+Z` / `Ctrl+Y`). Chaque modification est vérifiée par le parser du raytracer ; une erreur s'affiche en rouge.
+- **Rendu** (onglet) : raytracing progressif sur le CPU (aperçu en basse résolution puis image finale), avec la caméra du fichier ou la vue actuelle, un nombre de threads réglable (4 par défaut), pause quand la fenêtre n'est pas active, affichage dans la vue, export en PPM. Avec la caméra du fichier à 100 % de résolution, l'image finale est identique, octet par octet, à celle de `./raytracer`.
+- **Fichiers** : le `.cfg` est lu et réécrit à l'identique ; seules les lignes modifiées changent, et les commentaires sont conservés. Une confirmation est demandée avant de perdre des modifications.
+- **Économie d'énergie** : la fenêtre ne redessine que lorsque quelque chose change, avec la synchronisation verticale activée ; au repos elle ne consomme quasiment rien. Le GPU est détecté au démarrage ; sur un GPU intégré, le viewport reste en mode économe.
+- **Contrôles de la vue** : glisser pour orbiter, clic droit / molette (ou `Maj` + glisser) pour déplacer, molette pour zoomer, `F` pour cadrer la sélection, `C` pour revenir à la caméra du fichier, `F5` pour lancer le rendu, `Ctrl+S` pour enregistrer.
 
 ## 🔧 Commandes Make
 
