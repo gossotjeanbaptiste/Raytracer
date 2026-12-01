@@ -11,4 +11,8 @@
 #include "disk.hpp"
 #include "triangle.hpp"
 #include "torus.hpp"
+#include "tanglecube.hpp"
+#include "mobius.hpp"
+#include "mandelbulb.hpp"
+#include "group.hpp"
 #include "transform.hpp"

@@ -1,0 +1,16 @@
+#pragma once
+
+#include "../primitives/group.hpp"
+#include <memory>
+#include <string>
+
+namespace RayTracer {
+    // Loads a Wavefront .obj mesh as a Group of triangles (stored in a BVH).
+    // Supported: "v" and "f" lines, faces written v, v/vt, v//vn or v/vt/vn, negative
+    // (relative) indices, polygons with more than 3 vertices (fan triangulation).
+    // Every other directive (vt, vn, o, g, s, usemtl, mtllib...) is ignored.
+    // Vertices are transformed as: position + vertex * scale.
+    // Throws std::runtime_error with "file:line: message" on error.
+    std::shared_ptr<Group> loadOBJ(const std::string &path, const Math::Point3D &position,
+        double scale, const Math::Vector4D &color, bool useBVH = true);
+}

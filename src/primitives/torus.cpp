@@ -1,4 +1,5 @@
 #include "primitives/torus.hpp"
+#include "primitives/implicit.hpp"
 #include <cmath>
 #include <algorithm>
 
@@ -10,8 +11,7 @@ using namespace RayTracer;
 //
 // Instead of a closed-form quartic solver (numerically fragile, it produced holes
 // and needed hacks), we march along the ray inside the bounding sphere, detect a
-// sign change of f and refine the root with bisection. This is robust and fast
-// enough because the bounding sphere rejects almost every ray immediately.
+// sign change of f and refine the root with bisection (shared helper: implicit.hpp).
 
 static constexpr double HIT_EPSILON = 1e-4;
 
@@ -43,53 +43,14 @@ HitRecord Torus::hit(const Ray &ray) const
     Math::Vector3D dir = ray.direction / dirLen;
     Math::Vector3D o = ray.origin - center;
 
-    // 1. Bounding sphere of radius R + r
-    double boundRadius = majorRadius + minorRadius;
-    double b = o.dot(dir);
-    double c = o.dot(o) - boundRadius * boundRadius;
-    double disc = b * b - c;
-    if (disc < 0.0)
-        return record;
-    double sq = std::sqrt(disc);
-    double tStart = std::max(-b - sq, HIT_EPSILON);
-    double tEnd = -b + sq;
-    if (tEnd <= tStart)
-        return record;
-
-    // 2. March with a step much smaller than the tube thickness
+    // 1. Bounding sphere of radius R + r, 2. march, 3. bisection (see implicit.hpp)
     double R2 = majorRadius * majorRadius;
     double r2 = minorRadius * minorRadius;
-    double step = minorRadius * 0.25;
-    int steps = std::clamp(static_cast<int>(std::ceil((tEnd - tStart) / step)), 8, 2000);
-    step = (tEnd - tStart) / steps;
-
-    double prevT = tStart;
-    double prevF = torusFunction(o + dir * prevT, R2, r2);
-    double hitT = -1.0;
-    for (int i = 1; i <= steps; ++i) {
-        double t = tStart + step * i;
-        double f = torusFunction(o + dir * t, R2, r2);
-        if ((prevF > 0.0) != (f > 0.0)) {
-            // 3. Bisection refinement
-            double lo = prevT;
-            double hi = t;
-            double flo = prevF;
-            for (int k = 0; k < 40; ++k) {
-                double mid = 0.5 * (lo + hi);
-                double fmid = torusFunction(o + dir * mid, R2, r2);
-                if ((fmid > 0.0) == (flo > 0.0)) {
-                    lo = mid;
-                    flo = fmid;
-                } else {
-                    hi = mid;
-                }
-            }
-            hitT = 0.5 * (lo + hi);
-            break;
-        }
-        prevT = t;
-        prevF = f;
-    }
+    double tStart, tEnd;
+    if (!Implicit::boundingSphere(o, dir, majorRadius + minorRadius, HIT_EPSILON, tStart, tEnd))
+        return record;
+    auto f = [R2, r2](const Math::Vector3D &p) { return torusFunction(p, R2, r2); };
+    double hitT = Implicit::march(f, o, dir, tStart, tEnd, minorRadius * 0.25, Implicit::acceptAll);
     if (hitT < 0.0)
         return record;
 
@@ -104,9 +65,17 @@ HitRecord Torus::hit(const Ray &ray) const
     double gLen = gradient.length();
 
     record.hit = true;
-    record.t = hitT;
+    record.t = hitT / dirLen;
     record.point = ray.origin + dir * hitT;
     record.normal = gLen < 1e-12 ? Math::Vector3D(0, 0, 1) : gradient / gLen;
     record.color = color;
     return record;
+}
+
+bool Torus::boundingBox(AABB &box) const
+{
+    double outer = majorRadius + minorRadius;
+    Math::Vector3D r(outer, outer, minorRadius);
+    box = AABB(center - r, center + r);
+    return true;
 }
