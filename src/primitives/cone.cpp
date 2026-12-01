@@ -49,7 +49,7 @@ HitRecord Cone::hit(const Ray &ray) const
     if (t < 0.0) return record;
 
     record.hit = true;
-    record.t = t;
+    record.t = t / ray.direction.length();
     record.point = ray.origin + rayDir * t;
     
     Math::Vector3D toApex = record.point - apex;

@@ -55,3 +55,9 @@ bool Sphere::hits(const Ray &ray) const
     return hit(ray).hit;
 }
 
+bool Sphere::boundingBox(AABB &box) const
+{
+    Math::Vector3D r(radius, radius, radius);
+    box = AABB(center - r, center + r);
+    return true;
+}

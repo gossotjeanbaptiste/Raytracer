@@ -48,7 +48,7 @@ HitRecord Cylinder::hit(const Ray &ray) const
 
     Math::Vector3D toCenter = ray.origin + rayDir * t - center;
     record.hit = true;
-    record.t = t;
+    record.t = t / ray.direction.length();
     record.point = ray.origin + rayDir * t;
     Math::Vector3D normalVec = toCenter - axis * toCenter.dot(axis);
     record.normal = normalVec * (1.0 / normalVec.length());

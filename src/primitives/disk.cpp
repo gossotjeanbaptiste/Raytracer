@@ -40,10 +40,17 @@ HitRecord Disk::hit(const Ray &ray) const
 
     double denom = normal.dot(rayDir);
     record.hit = true;
-    record.t = t;
+    record.t = t / ray.direction.length();
     record.point = intersection;
     record.normal = (denom > 0) ? normal * -1.0 : normal;
     record.color = color;
 
     return record;
+}
+
+bool Disk::boundingBox(AABB &box) const
+{
+    Math::Vector3D r(radius, radius, radius);
+    box = AABB(center - r, center + r);
+    return true;
 }

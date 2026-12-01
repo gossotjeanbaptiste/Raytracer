@@ -3,20 +3,22 @@
 #include <vector>
 #include <memory>
 #include "../primitives/iprimitive.hpp"
+#include "../primitives/group.hpp"
 #include "../lights/ILight.hpp"
 
 namespace RayTracer {
     class Scene {
         private:
             std::vector<std::shared_ptr<IPrimitive>> primitives;
+            std::shared_ptr<Group> root; // built by build(): BVH over all primitives
             std::vector<std::shared_ptr<ILight>> lights;
             Math::Vector3D backgroundColor;
 
-            Math::Vector3D computeLighting(const HitRecord &record) const;
+            Math::Vector3D shadeSurface(const HitRecord &record, const Math::Vector3D &toViewer) const;
 
         public:
             // Offset applied along the normal before casting secondary rays
-            // (shadows, ambient occlusion) to avoid self-intersection ("shadow acne").
+            // (shadows, ambient occlusion, reflection, refraction) to avoid self-intersection.
             static constexpr double SHADOW_EPSILON = 1e-4;
             static constexpr int MAX_DEPTH = 10;
 
@@ -29,6 +31,10 @@ namespace RayTracer {
             std::size_t primitiveCount() const { return primitives.size(); }
             std::size_t lightCount() const { return lights.size(); }
 
+            // Must be called once all primitives are added (the parser does it).
+            // `useBVH = false` keeps a plain list, only useful to measure the speed-up.
+            void build(bool useBVH = true);
+
             // Closest intersection along the ray (hit == false if nothing is hit).
             HitRecord raycast(const Ray &ray) const;
 
@@ -36,7 +42,7 @@ namespace RayTracer {
             // Semi-transparent objects let part of the light through.
             double transmittance(const Ray &ray, double maxDistance) const;
 
-            // Full colour seen along a camera ray, including transparency.
+            // Full colour seen along a ray: lighting, transparency, refraction, reflection.
             Math::Vector3D traceRay(const Ray &ray, int depth = MAX_DEPTH) const;
     };
 }
