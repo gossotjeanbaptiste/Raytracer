@@ -10,6 +10,7 @@ Raytracer simule la propagation de la lumière dans une scène 3D en lançant un
 
 - 🧊 **Primitives géométriques** : sphère, plan, cylindre (infini/limité avec caps), cône (infini/limité avec base), disque, triangle, tore, tanglecube, ruban de Möbius, fractale (Mandelbulb), fichiers `.obj`
 - 🔄 **Transformations** : translation, rotation, mise à l'échelle, cisaillement (shear) et matrice de transformation, appliquées à n'importe quelle primitive ou groupe
+- 🎞️ **Animation** : rotation, déplacement, oscillation, balancier, pulsation et déformation (`morph`, ex. la puissance de la Mandelbulb) en fonction du temps ; rendu d'une image à un instant donné ou de toutes les images d'une vidéo
 - 🌳 **Graphe de scène** : groupes imbriqués (`group:` … `end:`) et import d'une scène dans une scène (`include:`)
 - 💡 **Éclairages multiples et colorés** : lumière ambiante, lumières directionnelles, lumières ponctuelles, occlusion ambiante, modèle de Phong (reflets spéculaires)
 - 🌑 **Ombres portées** : pour les lumières directionnelles et ponctuelles (atténuées par les objets transparents)
@@ -51,6 +52,16 @@ Image generated: output.ppm (1920x1080)
 ```
 
 En cas d'erreur (fichier introuvable, commande inconnue, paramètre invalide...), un message est affiché sur la sortie d'erreur avec le numéro de ligne et le programme quitte avec le code `84`.
+
+Animation (lignes `animate:` de la scène, voir plus bas) :
+
+```bash
+./raytracer scenes/animation.cfg --time 1.5          # une image à t = 1,5 s
+./raytracer scenes/animation.cfg --animate [DOSSIER] # toutes les images dans frames/ (ou DOSSIER)
+ffmpeg -framerate 24 -i frames/frame_%04d.ppm -c:v libx264 -pix_fmt yuv420p animation.mp4
+```
+
+Sans option, une scène animée est rendue à t = 0 (animations au repos) : `./raytracer SCENE` se comporte exactement comme avant.
 
 Pour afficher l'aide (code de sortie `0`) :
 
@@ -113,11 +124,18 @@ Les scènes sont définies dans `scenes/` avec le format suivant (une instructio
 | `material: chessboard` / `perlin` | `r g b r g b TAILLE` — texture procédurale (damier 3D / marbre) |
 | `material: texture` | `FICHIER.ppm planar\|spherical\|cylindrical ÉCHELLE` |
 | `material: normalmap` | `FICHIER.ppm planar\|spherical\|cylindrical ÉCHELLE FORCE` |
+| `animate: rotate` | `RX RY RZ` — degrés par seconde autour du pivot de l'objet |
+| `animate: translate` | `X Y Z` — unités par seconde |
+| `animate: oscillate` | `X Y Z PÉRIODE` — va-et-vient : décalage (X Y Z) · sin(2π t / PÉRIODE) |
+| `animate: swing` | `RX RY RZ PÉRIODE` — balancier : rotation (RX RY RZ) · sin(2π t / PÉRIODE) |
+| `animate: pulse` | `AMPLITUDE PÉRIODE` — échelle 1 + AMPLITUDE · sin(2π t / PÉRIODE), \|AMPLITUDE\| < 1 |
+| `animate: morph` | `PARAMÈTRE VALEUR PÉRIODE` — un paramètre de la primitive (nom de sa syntaxe : `power`, `radius`, `r`...) va jusqu'à VALEUR et revient, une fois par PÉRIODE (primitives seulement) |
+| `animation:` | `DURÉE FPS` — durée de la boucle (secondes) et images par seconde de `--animate` et de l'éditeur (défaut : 4 s, 30 fps) |
 | `group:` … `end:` | `[x y z]` — groupe (imbricable) ; le point optionnel est le pivot des rotations / scales |
 | `include:` | `FICHIER.cfg` — importe primitives et lumières d'une autre scène (sa caméra est ignorée) |
 | `cluster:` | `HÔTE PORT` — machine qui aide au rendu (voir ci-dessous) |
 
-Les lignes `transform:` et `material:` s'accumulent et s'appliquent à la **prochaine** primitive, au prochain `group:` ou au prochain `include:`. Elles s'enchaînent dans l'ordre d'écriture. Un matériau défini sur un groupe sert de matériau par défaut à ses enfants. Les chemins de fichiers sont relatifs au fichier de scène. Les lumières ne sont pas affectées par les groupes et les transformations.
+Les lignes `transform:`, `animate:` et `material:` s'accumulent et s'appliquent à la **prochaine** primitive, au prochain `group:` ou au prochain `include:`. Elles s'enchaînent dans l'ordre d'écriture ; une ligne `animate:` est une transformation qui dépend du temps, au repos à t = 0. Un `group:` avec un pivot et `animate: rotate` fait tourner son contenu autour du pivot (orbite). [scenes/animation.cfg](scenes/animation.cfg) en montre un exemple. Un matériau défini sur un groupe sert de matériau par défaut à ses enfants. Les chemins de fichiers sont relatifs au fichier de scène. Les lumières ne sont pas affectées par les groupes et les transformations.
 
 Exemple :
 
@@ -162,7 +180,8 @@ editor/bin/raytracer_editor scenes/epic.cfg   # ou glisser un .cfg sur la fenêt
 - **Viewport** : mêmes positions, transformations, couleurs et éclairage que le raytracer (sans ombres ni reflets), avec les textures (damier, Perlin, images, normal maps) et un maillage du tanglecube et de la Mandelbulb.
 - **Sélection** : clic dans la vue ou dans la liste de gauche.
 - **Gizmo** : `W` déplacer, `E` tourner, `R` mettre à l'échelle. `Ctrl` pendant le glissement donne des pas fixes (0,1 ou 15°). La rotation et l'échelle sont réécrites en lignes `transform: scale` puis `transform: rotate`.
-- **Inspecteur** : tous les paramètres de l'objet sélectionné (position, rayon, couleur...), ses lignes `transform:` et `material:` (ajout, suppression, type, valeurs, fichier de texture), la caméra (« Prendre la vue actuelle »).
+- **Inspecteur** : tous les paramètres de l'objet sélectionné (position, rayon, couleur...), ses lignes `transform:`, `animate:` et `material:` (ajout, suppression, type, valeurs, fichier de texture), la caméra (« Prendre la vue actuelle »).
+- **Animation** : une barre de lecture apparaît en bas de la vue dès que la scène contient des lignes `animate:` (lecture / pause avec `Espace`, Stop pour revenir à t = 0, curseur de temps, vitesse, boucle). Pendant la lecture, seules des matrices de mouvement sont envoyées au GPU (≈ 2 ms par image sur un GPU intégré) ; une Mandelbulb qui se déforme est remaillée en arrière-plan, en résolution réduite. En mode Qualité, les ombres suivent les objets, les reflets sont mis à jour à la pause. Le gizmo modifie la position de repos : il n'est affiché qu'à t = 0 pour un objet animé. L'onglet Rendu raytrace l'instant affiché.
 - **Scène** : ajouter (toutes les primitives, lumières, groupe), dupliquer (`Ctrl+D`), supprimer (`Suppr`), annuler / rétablir (`Ctrl+Z` / `Ctrl+Y`). Chaque modification est vérifiée par le parser du raytracer ; une erreur s'affiche en rouge.
 - **Rendu** (onglet) : raytracing progressif sur le CPU (aperçu en basse résolution puis image finale), avec la caméra du fichier ou la vue actuelle, un nombre de threads réglable (4 par défaut), pause quand la fenêtre n'est pas active, affichage dans la vue, export en PPM. Avec la caméra du fichier à 100 % de résolution, l'image finale est identique, octet par octet, à celle de `./raytracer`.
 - **Fichiers** : le `.cfg` est lu et réécrit à l'identique ; seules les lignes modifiées changent, et les commentaires sont conservés. Une confirmation est demandée avant de perdre des modifications.

@@ -4,6 +4,7 @@
 #include "camera.hpp"
 #include "rendersettings.hpp"
 #include "../primitives/transform.hpp"
+#include "../primitives/animation.hpp"
 #include "../materials/material.hpp"
 #include <map>
 #include <memory>
@@ -40,6 +41,7 @@ namespace RayTracer {
                 RenderSettings &settings;
                 Transform pendingTransform;
                 std::shared_ptr<Material> pendingMaterial;
+                std::vector<Morph> pendingMorphs;         // "animate: morph" lines for the next primitive
                 std::vector<Context> contexts;
                 std::vector<std::string> includeStack;  // canonical paths, for cycle detection
                 std::map<std::string, std::shared_ptr<Image>> images;
@@ -55,6 +57,9 @@ namespace RayTracer {
             static bool finish(State &state);
 
             static bool parseTransform(const std::vector<std::string> &tokens, State &state);
+            static bool parseAnimate(const std::vector<std::string> &tokens, State &state);
+            static bool parseAnimation(const std::vector<double> &values, State &state);
+            static bool refuseMorphs(const std::string &what, State &state);
             static bool parseMaterial(const std::vector<std::string> &tokens, State &state);
             static bool parseCamera(const std::vector<double> &values, State &state);
             static bool parseAntialiasing(const std::vector<std::string> &tokens, State &state);

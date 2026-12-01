@@ -1,4 +1,5 @@
 #include "editor/editing.hpp"
+#include "primitives/animation.hpp"
 #include "primitives/transform.hpp"
 #include "utility/factory.hpp"
 #include <algorithm>
@@ -97,6 +98,8 @@ std::string Editor::usageOf(const Node &node)
                 return "x y z fov width height [rx ry rz]";
             if (t == "background")
                 return "r g b";
+            if (t == "animation")
+                return "duration fps";
             return "";
         case NodeKind::Obj:
             return "x y z scale r g b [alpha]";
@@ -128,6 +131,7 @@ std::vector<Field> Editor::fieldsFromUsage(const std::string &usage)
         {"major_radius", "Grand rayon"}, {"minor_radius", "Petit rayon"}, {"scale", "Échelle"},
         {"power", "Puissance"}, {"iterations", "Itérations"}, {"half_width", "Demi-largeur"},
         {"intensity", "Intensité"}, {"samples", "Échantillons"}, {"max_distance", "Distance max"},
+        {"duration", "Durée (s)"}, {"fps", "Images par seconde"},
         {"fov", "Champ de vision (°)"}, {"width", "Largeur (px)"}, {"alpha", "Opacité (alpha)"}};
     std::vector<std::string> tokens;
     std::istringstream in(usage);
@@ -344,7 +348,10 @@ std::vector<std::string> Editor::defaultPrefixArgs(const std::string &command, c
         {"reflection", "0.5"}, {"refraction", "1.5"}, {"phong", "0.8 50"},
         {"chessboard", "240 240 240 30 30 30 0.5"}, {"perlin", "245 245 240 70 70 90 2"},
         {"texture", "assets/bricks.ppm planar 1"}, {"normalmap", "assets/bricks_normal.ppm planar 1 1"}};
-    const auto &table = command == "transform" ? transforms : materials;
+    static const std::map<std::string, std::string> animations = {
+        {"rotate", "0 45 0"}, {"translate", "0 0.2 0"}, {"oscillate", "0 0.5 0 2"}, {"swing", "0 0 20 2"},
+        {"pulse", "0.1 1"}, {"morph", "scale 2 4"}};
+    const auto &table = command == "transform" ? transforms : command == "animate" ? animations : materials;
     std::vector<std::string> args = {kind};
     auto it = table.find(kind);
     if (it != table.end()) {
@@ -388,21 +395,57 @@ bool Editor::nodePivot(const Node &node, Point3D &pivot)
     }
 }
 
-static RayTracer::Transform transformOf(const Node &node)
+static RayTracer::Transform transformOf(const Node &node, double time, bool animated)
 {
     RayTracer::Transform t;
+    std::vector<RayTracer::Morph> morphs;
     for (const Line &l : node.prefix) {
-        if (l.command != "transform")
-            continue;
         std::string error;
-        t.applyLine(l.args, error);
+        if (l.command == "transform")
+            t.applyLine(l.args, error);
+        else if (animated && l.command == "animate")
+            RayTracer::Animation::applyLine(l.args, time, t, morphs, error);
     }
     return t;
 }
 
-Matrix4 Editor::nodeMatrix(const Node &node)
+bool Editor::isAnimated(const Node &node)
 {
-    RayTracer::Transform t = transformOf(node);
+    for (const Line &l : node.prefix)
+        if (l.command == "animate")
+            return true;
+    for (const Node &c : node.children)
+        if (isAnimated(c))
+            return true;
+    return false;
+}
+
+bool Editor::isAnimated(const Document &doc)
+{
+    for (const Node &n : doc.roots)
+        if (isAnimated(n))
+            return true;
+    return false;
+}
+
+std::vector<std::string> Editor::defaultMorphArgs(const Node &node)
+{
+    std::string usage = usageOf(node);
+    // The parameter people want to see change: the Mandelbulb power, otherwise the first size.
+    for (const char *name : {"power", "radius", "minor_radius", "scale", "height", "half_width"}) {
+        int index = RayTracer::Animation::paramIndex(usage, name);
+        std::vector<double> v;
+        if (index >= 0 && lineNumbers(node.head, v, numberOffset(node)) && static_cast<std::size_t>(index) < v.size()) {
+            double target = std::string(name) == "power" ? (v[index] > 5 ? 3.0 : 8.0) : v[index] * 1.5;
+            return {"morph", name, formatNumber(target), "4"};
+        }
+    }
+    return defaultPrefixArgs("animate", "morph");
+}
+
+Matrix4 Editor::nodeMatrix(const Node &node, double time)
+{
+    RayTracer::Transform t = transformOf(node, time, time != 0.0);
     Point3D pivot;
     if (!t.hasTransform() || !t.isInvertible() || !nodePivot(node, pivot))
         return Matrix4::identity();
@@ -416,7 +459,7 @@ Matrix4 Editor::parentMatrix(const Document &doc, const NodePath &path)
     for (std::size_t depth = 1; depth < path.size(); ++depth) {
         const Node *ancestor = findNode(doc, NodePath(path.begin(), path.begin() + static_cast<long>(depth)));
         if (ancestor)
-            m = m * nodeMatrix(*ancestor);
+            m = m * nodeMatrix(*ancestor, 0.0);
     }
     return m;
 }
@@ -622,8 +665,15 @@ bool Editor::setRotationScale(Node &node, const Matrix4 &rotation, const Vector3
             inserted = true;
         }
     }
-    if (!inserted)
-        prefix.insert(prefix.end(), replacement.begin(), replacement.end());
+    if (!inserted) {
+        // Before the "animate:" lines: the rest pose comes first, the animation moves it.
+        auto at = std::find_if(prefix.begin(), prefix.end(), [](const Line &l) { return l.command == "animate"; });
+        if (at != prefix.end() && !replacement.empty()) {
+            replacement.front().comments = std::move(at->comments);
+            at->comments.clear();
+        }
+        prefix.insert(at, replacement.begin(), replacement.end());
+    }
     node.prefix = std::move(prefix);
     return true;
 }

@@ -23,6 +23,7 @@ namespace Editor {
         double forward[3] = {0, 0, 1};
         double fov = 60.0;
         double resolutionScale = 1.0;   // 0.25 .. 1 of the file resolution
+        double time = 0.0;              // "animate:" lines are evaluated at this time (seconds)
         unsigned threads = 4;
     };
 

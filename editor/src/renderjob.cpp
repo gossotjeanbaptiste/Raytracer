@@ -78,6 +78,7 @@ bool ProgressiveRenderer::start(const RenderRequest &request, std::string &error
     cancel();
     auto next = std::make_shared<Job>();
     next->settings.ignoreCluster = true;
+    next->settings.time = request.time;
     next->settings.requireCamera = !request.useViewCamera;
 
     std::stringstream captured;
