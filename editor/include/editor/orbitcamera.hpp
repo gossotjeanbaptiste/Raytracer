@@ -4,6 +4,16 @@
 #include <vector>
 
 namespace Editor {
+    // Visible volume of the camera (a truncated pyramid). Used to skip objects that are not
+    // on screen: only the main view is culled, shadow / reflection passes see everything.
+    struct Frustum {
+        double eye[3], right[3], up[3], forward[3];
+        double tanX = 1.0, tanY = 1.0;   // half-extent of the view at distance 1
+        double nearZ = 0.05, farZ = 2000.0;
+        // False only if the box is entirely outside one of the 6 planes.
+        bool visible(const RayTracer::AABB &box) const;
+    };
+
     // Viewport camera: either the exact camera of the .cfg (including roll), or an orbit
     // camera driven by the mouse. No OpenGL here (tested without a window).
     class OrbitCamera {
@@ -29,6 +39,8 @@ namespace Editor {
             void basis(double eye[3], double right[3], double up[3], double forward[3]) const;
             // Ray through a point of the view (ndcX, ndcY in [-1, 1], +Y up) for picking.
             void ray(double ndcX, double ndcY, double aspect, double origin[3], double direction[3]) const;
+
+            Frustum frustum(double aspect, double nearZ = 0.05, double farZ = 2000.0) const;
 
             // Arguments of a "camera:" line reproducing this view (rotation rx = pitch, ry = yaw, rz = 0).
             std::vector<std::string> cameraArgs(int width, int height) const;

@@ -272,6 +272,24 @@ static void testCameraSync()
     check(worst < 1e-5, "'view -> camera:' line gives back the same camera (max error " + std::to_string(worst) + ")");
 }
 
+static void testFrustumCulling()
+{
+    OrbitCamera cam; // eye at (0, 0, -5), looking towards +Z
+    cam.fov = 60;
+    Frustum f = cam.frustum(1.0);
+    using RayTracer::AABB;
+    using Math::Point3D;
+    bool front = f.visible(AABB(Point3D(-0.5, -0.5, -0.5), Point3D(0.5, 0.5, 0.5)));
+    bool behind = f.visible(AABB(Point3D(-0.5, -0.5, -10), Point3D(0.5, 0.5, -9)));
+    bool beside = f.visible(AABB(Point3D(50, -0.5, -0.5), Point3D(51, 0.5, 0.5)));
+    bool above = f.visible(AABB(Point3D(-0.5, 40, 0), Point3D(0.5, 41, 1)));
+    // Straddling the right edge: at z = 0 (distance 5) the half width is 5 * tan(30) ~ 2.89
+    bool straddling = f.visible(AABB(Point3D(2.5, -0.5, -0.5), Point3D(3.5, 0.5, 0.5)));
+    bool aroundEye = f.visible(AABB(Point3D(-1, -1, -6), Point3D(1, 1, -4)));
+    check(front && !behind && !beside && !above && straddling && aroundEye,
+        "frustum culling: front / edge / around the eye kept, behind / beside / above culled");
+}
+
 static int renderToFile(const std::string &scene, const std::string &out)
 {
     std::ifstream in(scene, std::ios::binary);
@@ -311,6 +329,7 @@ int main(int argc, char **argv)
     testFractalMeshes();
     testCacheWhileMoving();
     testCameraSync();
+    testFrustumCulling();
     if (argc == 3 && std::string(argv[1]) == "--restart-test")
         testRendererRestart(argv[2], std::string(argv[2]) + ".cli.ppm");
     std::cout << (failures ? std::to_string(failures) + " test(s) failed\n" : std::string("all tests passed\n"));

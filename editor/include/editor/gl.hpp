@@ -72,6 +72,36 @@ typedef std::ptrdiff_t GLsizeiptr;
 #define GL_CLAMP_TO_EDGE 0x812F
 #define GL_NEAREST 0x2600
 #define GL_LINEAR_MIPMAP_LINEAR 0x2703
+#define GL_NONE 0
+#define GL_READ_FRAMEBUFFER 0x8CA8
+#define GL_DRAW_FRAMEBUFFER 0x8CA9
+#define GL_DRAW_FRAMEBUFFER_BINDING 0x8CA6
+#define GL_MAX_SAMPLES 0x8D57
+#define GL_DEPTH_COMPONENT 0x1902
+#define GL_UNSIGNED_INT 0x1405
+#define GL_TEXTURE_COMPARE_MODE 0x884C
+#define GL_TEXTURE_COMPARE_FUNC 0x884D
+#define GL_COMPARE_REF_TO_TEXTURE 0x884E
+#define GL_POLYGON_OFFSET_FILL 0x8037
+#define GL_TEXTURE2 0x84C2
+#define GL_TEXTURE3 0x84C3
+#define GL_TEXTURE4 0x84C4
+#define GL_TEXTURE5 0x84C5
+#define GL_TEXTURE6 0x84C6
+#define GL_TEXTURE7 0x84C7
+#define GL_TEXTURE8 0x84C8
+#define GL_TEXTURE9 0x84C9
+#define GL_TEXTURE10 0x84CA
+#define GL_TEXTURE_2D_ARRAY 0x8C1A
+#define GL_R8 0x8229
+#define GL_RED 0x1903
+#define GL_CLIP_DISTANCE0 0x3000
+#define GL_ZERO 0
+#define GL_ONE 1
+#define GL_SRC_COLOR 0x0300
+#define GL_ALWAYS 0x0207
+#define GL_COLOR_ATTACHMENT0_EXT 0x8CE0
+#define GL_MAX_FRAGMENT_UNIFORM_COMPONENTS 0x8B49
 
 // X(return type, name, parameters)
 #define EDITOR_GL_FUNCTIONS(X) \
@@ -134,7 +164,18 @@ typedef std::ptrdiff_t GLsizeiptr;
     X(void, glActiveTexture, (GLenum unit)) \
     X(void, glUniform1iv, (GLint loc, GLsizei n, const GLint *v)) \
     X(void, glUniformMatrix3fv, (GLint loc, GLsizei n, GLboolean transpose, const GLfloat *v)) \
-    X(void, glGenerateMipmap, (GLenum target))
+    X(void, glGenerateMipmap, (GLenum target)) \
+    X(void, glRenderbufferStorageMultisample, (GLenum t, GLsizei samples, GLenum fmt, GLsizei w, GLsizei h)) \
+    X(void, glBlitFramebuffer, (GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0, GLint dx1, GLint dy1, GLbitfield mask, GLenum filter)) \
+    X(void, glGetIntegerv, (GLenum name, GLint *data)) \
+    X(void, glPolygonOffset, (GLfloat factor, GLfloat units)) \
+    X(void, glDrawBuffer, (GLenum buf)) \
+    X(void, glReadBuffer, (GLenum buf)) \
+    X(void, glTexImage3D, (GLenum t, GLint lvl, GLint ifmt, GLsizei w, GLsizei h, GLsizei d, GLint b, GLenum fmt, GLenum type, const void *data)) \
+    X(void, glFramebufferTextureLayer, (GLenum t, GLenum att, GLuint tex, GLint level, GLint layer)) \
+    X(void, glUniform1fv, (GLint loc, GLsizei n, const GLfloat *v)) \
+    X(void, glUniform2f, (GLint loc, GLfloat a, GLfloat b)) \
+    X(void, glUniform4f, (GLint loc, GLfloat a, GLfloat b, GLfloat c, GLfloat d))
 
 namespace Editor::GL {
     #define EDITOR_GL_DECLARE(ret, name, params) typedef ret(EDITOR_GLAPI *PFN_##name) params; extern PFN_##name name;

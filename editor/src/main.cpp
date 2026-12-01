@@ -157,6 +157,7 @@ namespace {
         int scaleChoice = 0;              // index in SCALE_PRESETS (0 = automatic)
         float uiScale = 0.0f;             // scale currently applied (fonts + style)
         bool uiHidden = false;            // F1: only the 3D view
+        int gpuModeChoice = 0;            // viewport rendering: 0 auto, 1 économe, 2 qualité
         std::string settingsPath;         // editor_settings.ini next to the executable
 
         // Render tab
@@ -243,26 +244,53 @@ namespace {
             saveSettings();
         }
 
+        static const char *gpuModeKey(int choice)
+        {
+            return choice == 1 ? "economy" : choice == 2 ? "quality" : "auto";
+        }
+
         void loadSettings()
         {
             std::ifstream in(settingsPath);
             for (std::string line; std::getline(in, line);) {
-                if (line.rfind("ui_scale=", 0) != 0)
-                    continue;
-                std::string value = line.substr(9);
-                scaleChoice = 0;
-                for (int i = 1; i < SCALE_PRESET_COUNT; ++i)
-                    if (value == formatNumber(SCALE_PRESETS[i]))
-                        scaleChoice = i;
+                if (!line.empty() && line.back() == '\r')
+                    line.pop_back();
+                if (line.rfind("ui_scale=", 0) == 0) {
+                    std::string value = line.substr(9);
+                    scaleChoice = 0;
+                    for (int i = 1; i < SCALE_PRESET_COUNT; ++i)
+                        if (value == formatNumber(SCALE_PRESETS[i]))
+                            scaleChoice = i;
+                } else if (line.rfind("gpu_mode=", 0) == 0) {
+                    std::string value = line.substr(9);
+                    gpuModeChoice = value == "economy" ? 1 : value == "quality" ? 2 : 0;
+                }
             }
         }
 
+        // Rewrites every setting (so changing one never erases the others).
         void saveSettings() const
         {
             if (settingsPath.empty())
                 return;
             std::ofstream out(settingsPath);
             out << "ui_scale=" << (scaleChoice == 0 ? std::string("auto") : formatNumber(SCALE_PRESETS[scaleChoice])) << "\n";
+            out << "gpu_mode=" << gpuModeKey(gpuModeChoice) << "\n";
+        }
+
+        // Auto = qualité on a dedicated GPU, économe otherwise; both can be forced.
+        bool qualityWanted() const
+        {
+            return gpuModeChoice == 2 || (gpuModeChoice == 0 && dedicatedGpu);
+        }
+
+        std::string gpuModeLabel(int choice) const
+        {
+            if (choice == 1)
+                return "Économe";
+            if (choice == 2)
+                return "Qualité";
+            return std::string("Auto (") + (dedicatedGpu ? "Qualité" : "Économe") + ")";
         }
 
         std::string scaleLabel(int choice) const
@@ -1054,12 +1082,41 @@ namespace {
             ImGui::SetNextWindowSize(ImVec2(width, statusHeight()));
             ImGui::Begin("status", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
             float comboWidth = px(150);
-            float right = width - comboWidth - ImGui::CalcTextSize("Interface").x - px(60);
+            float modeWidth = px(170);
+            float right = width - comboWidth - modeWidth - ImGui::CalcTextSize("Interface").x - ImGui::CalcTextSize("Vue").x - px(100);
+            const Viewport::Stats &st = viewport.stats();
+            char lighting[192] = "";
+            if (viewport.quality())
+                std::snprintf(lighting, sizeof(lighting), "  |  MSAA %dx, ombres : %d lumière(s)%s, reflets : %d%s",
+                    st.samples, st.shadowedLights, st.lightingPending ? " (après le déplacement)" : "",
+                    st.envObjects + st.planarReflectors, st.lightsOverCap ? "  |  plus de 8 lumières d'un type : les suivantes sont ignorées" : "");
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("GPU : %s (%s)  |  %zu objets, %zu triangles  |  image : %.1f ms%s%s", gpuName.c_str(),
-                dedicatedGpu ? "dédié" : "intégré, mode économe", view.items.size(), view.triangleCount, lastFrameMs,
+            ImGui::Text("GPU : %s (%s)  |  %d / %d objets dessinés, %zu triangles  |  image : %.1f ms%s%s%s", gpuName.c_str(),
+                dedicatedGpu ? "dédié" : "intégré", st.drawn, st.total, view.triangleCount, lastFrameMs, lighting,
                 dirty ? "  |  modifié (Ctrl+S)" : "", validation.empty() ? "" : "  |  scène invalide");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Les objets hors du champ de la caméra ne sont pas dessinés.");
             ImGui::SameLine(std::max(ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + px(20), right));
+            ImGui::TextUnformatted("Vue");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(modeWidth);
+            if (ImGui::BeginCombo("##gpumode", gpuModeLabel(gpuModeChoice).c_str())) {
+                for (int i = 0; i < 3; ++i)
+                    if (ImGui::Selectable(gpuModeLabel(i).c_str(), i == gpuModeChoice)) {
+                        gpuModeChoice = i;
+                        saveSettings();
+                    }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Économe : pas d'ombres ni de reflets, idéal sur batterie / GPU intégré.\n"
+                    "Qualité : anticrénelage MSAA 4x, ombres de toutes les lumières (jusqu'à %d par type)\n"
+                    "atténuées par les objets transparents, reflets miroir des plans et reflets des objets.\n"
+                    "Les ombres ne sont recalculées que quand la scène change.\n"
+                    "Auto : Qualité sur un GPU dédié, Économe sinon.\n"
+                    "Mémoire des ombres et reflets : %.0f Mo.",
+                    Viewport::MAX_LIGHTS, st.textureMB);
+            ImGui::SameLine();
             ImGui::TextUnformatted("Interface");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(comboWidth);
@@ -1628,14 +1685,18 @@ namespace {
             updateGizmoFrame();
             drawRenderInViewport();
             drawGizmo();
+            // While something is being dragged, shadows / reflections keep their previous state
+            bool interacting = gizmo.active >= 0 || ImGui::IsAnyItemActive();
             ImGui::Render();
 
             glViewport(0, 0, fbWidth, fbHeight);
             glClearColor(0.1f, 0.1f, 0.12f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             float sx = w > 0 ? fbWidth / w : 1.0f, sy = h > 0 ? fbHeight / h : 1.0f;
+            viewport.setQuality(qualityWanted());
             if (!showRender || !renderTexture)
-                viewport.render(int(vx * sx), int((h - vy - vh) * sy), int(vw * sx), int(vh * sy), camera, selected);
+                viewport.render(int(vx * sx), int((h - vy - vh) * sy), int(vw * sx), int(vh * sy), camera, selected,
+                    interacting);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             lastFrameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         }
@@ -1679,6 +1740,7 @@ namespace {
             for (int i = 0; i < 4; ++i) // ImGui needs a couple of frames to lay out its windows
                 app.frame(w, h);
         } else {
+            app.viewport.setQuality(app.qualityWanted());
             app.viewport.render(0, 0, w, h, app.camera, app.selected);
         }
         std::vector<unsigned char> pixels(static_cast<std::size_t>(w) * h * 4);
@@ -1714,6 +1776,8 @@ int main(int argc, char **argv)
     int benchDrag = 0;
     float uiScaleArg = 0.0f;
     bool hideUi = false, simulateDrag = false;
+    std::string gpuModeArg;
+    int benchOrbit = 0;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--screenshot" && i + 1 < argc)
@@ -1740,9 +1804,16 @@ int main(int argc, char **argv)
             hideUi = true;
         else if (a == "--simulate-drag")
             simulateDrag = true;
+        else if (a == "--gpu-mode" && i + 1 < argc)
+            gpuModeArg = argv[++i];
+        else if (a == "--bench-orbit" && i + 1 < argc)
+            benchOrbit = std::atoi(argv[++i]);
         else if (a == "-h" || a == "--help") {
             std::cout << "USAGE: raytracer_editor [scene.cfg]\n";
             return 0;
+        } else if (a.size() > 1 && a[0] == '-') {
+            std::cerr << "Error: unknown option '" << a << "'\n";
+            return 84;
         } else
             scenePath = a;
     }
@@ -1755,7 +1826,7 @@ int main(int argc, char **argv)
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
-    if (!screenshotPath.empty() || hidden || benchDrag > 0)
+    if (!screenshotPath.empty() || hidden || benchDrag > 0 || benchOrbit > 0)
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     // Heap-allocated so its OpenGL objects can be released while the context still exists.
     auto appHolder = std::make_unique<App>();
@@ -1791,6 +1862,8 @@ int main(int argc, char **argv)
                 app.scaleChoice = i;
     }
     app.uiHidden = hideUi;
+    if (!gpuModeArg.empty())
+        app.gpuModeChoice = gpuModeArg == "economy" ? 1 : gpuModeArg == "quality" ? 2 : 0;
     loadFont(BASE_FONT_SIZE);
     ImGui_ImplGlfw_InitForOpenGL(app.window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
@@ -1852,7 +1925,45 @@ int main(int argc, char **argv)
     app.showRender = showRender;
 
     int code = 0;
-    if (simulateDrag && app.selected) {
+    if (benchOrbit > 0) {
+        // Debug: cost of a camera orbit frame (no scene change), in ms.
+        int w = 1280, h = 720;
+        GLuint fbo = 0, color = 0, depth = 0;
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glGenTextures(1, &color);
+        glBindTexture(GL_TEXTURE_2D, color);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color, 0);
+        glGenRenderbuffers(1, &depth);
+        glBindRenderbuffer(GL_RENDERBUFFER, depth);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+        unsigned char pixel[4];
+        app.viewport.setQuality(app.qualityWanted());
+        app.viewport.render(0, 0, w, h, app.camera, app.selected); // first frame: shadows / environment maps
+        glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+        double firstLighting = app.viewport.stats().lightingMs;
+        auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < benchOrbit; ++i) {
+            app.camera.orbit(3.0, 0.0);
+            app.viewport.render(0, 0, w, h, app.camera, app.selected);
+            glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel); // waits for the GPU
+        }
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / benchOrbit;
+        const Viewport::Stats &st = app.viewport.stats();
+        std::cout << "orbit frame (" << (app.viewport.quality() ? "qualite" : "econome") << "): " << ms
+                  << " ms, lighting update " << firstLighting << " ms, shadowed lights " << st.shadowedLights
+                  << ", env maps " << st.envObjects << ", mirrors " << st.planarReflectors << ", textures "
+                  << st.textureMB << " MB\n";
+        GLint maxUniforms = 0;
+        glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, &maxUniforms);
+        std::cout << "GL_MAX_FRAGMENT_UNIFORM_COMPONENTS = " << maxUniforms << "\n";
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &fbo);
+        glDeleteRenderbuffers(1, &depth);
+        glDeleteTextures(1, &color);
+    } else if (simulateDrag && app.selected) {
         int fw, fh;
         glfwGetFramebufferSize(app.window, &fw, &fh);
         app.frame(fw, fh);
@@ -1893,6 +2004,7 @@ int main(int argc, char **argv)
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
         unsigned char pixel[4];
         double rebuildMs = 0, totalMs = 0;
+        app.viewport.setQuality(app.qualityWanted());
         for (int i = 0; i < benchDrag; ++i) {
             auto t0 = std::chrono::steady_clock::now();
             translateNode(app.doc, *app.selected, Vector3D(0.01, 0, 0));
@@ -1905,8 +2017,10 @@ int main(int argc, char **argv)
             rebuildMs += std::chrono::duration<double, std::milli>(t1 - t0).count();
             totalMs += std::chrono::duration<double, std::milli>(t2 - t0).count();
         }
-        std::cout << "drag frame: " << totalMs / benchDrag << " ms (scene rebuild " << rebuildMs / benchDrag
-                  << " ms), " << app.view.triangleCount << " triangles\n";
+        std::cout << "drag frame (" << (app.viewport.quality() ? "qualite" : "econome") << "): " << totalMs / benchDrag
+                  << " ms (scene rebuild " << rebuildMs / benchDrag << " ms, lighting " << app.viewport.stats().lightingMs
+                  << " ms), " << app.view.triangleCount << " triangles, drawn " << app.viewport.stats().drawn << "/"
+                  << app.viewport.stats().total << "\n";
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glDeleteFramebuffers(1, &fbo);
         glDeleteRenderbuffers(1, &depth);

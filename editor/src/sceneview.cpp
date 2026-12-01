@@ -498,6 +498,16 @@ namespace {
                             m.triangle(q0, normal, q2, normal, q3, normal);
                         }
                     item.unbounded = true;
+                    // World-space plane (after the node's transform) for the mirror reflection
+                    Point3D wp = toWorld.transformPoint(p);
+                    Vector3D wn = normalized(toWorld.inverseAffine().transposed().transformVector(normal));
+                    item.planar = true;
+                    item.planePoint[0] = float(wp.x);
+                    item.planePoint[1] = float(wp.y);
+                    item.planePoint[2] = float(wp.z);
+                    item.planeNormal[0] = float(wn.x);
+                    item.planeNormal[1] = float(wn.y);
+                    item.planeNormal[2] = float(wn.z);
                 } else if (t == "cylinder" || t == "limited_cylinder") {
                     Point3D c(v[0], v[1], v[2]);
                     Vector3D axis = normalized(Vector3D(v[5], v[6], v[7]));

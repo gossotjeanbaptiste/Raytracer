@@ -110,6 +110,52 @@ void OrbitCamera::ray(double ndcX, double ndcY, double aspect, double origin[3],
     normalize3(direction);
 }
 
+Frustum OrbitCamera::frustum(double aspect, double nearZ, double farZ) const
+{
+    Frustum f;
+    basis(f.eye, f.right, f.up, f.forward);
+    f.tanY = std::tan(fov * PI / 360.0);
+    f.tanX = f.tanY * aspect;
+    f.nearZ = nearZ;
+    f.farZ = farZ;
+    return f;
+}
+
+bool Frustum::visible(const RayTracer::AABB &box) const
+{
+    if (!(box.min.x <= box.max.x))
+        return false;
+    // Corners in camera space
+    double c[8][3];
+    for (int i = 0; i < 8; ++i) {
+        double p[3] = {((i & 1) ? box.max.x : box.min.x) - eye[0], ((i & 2) ? box.max.y : box.min.y) - eye[1],
+            ((i & 4) ? box.max.z : box.min.z) - eye[2]};
+        c[i][0] = dot3(p, right);
+        c[i][1] = dot3(p, up);
+        c[i][2] = dot3(p, forward);
+    }
+    // For each plane: if all 8 corners are outside, the box cannot be seen.
+    auto allOutside = [&](auto outside) {
+        for (const auto &corner : c)
+            if (!outside(corner))
+                return false;
+        return true;
+    };
+    if (allOutside([&](const double *q) { return q[2] < nearZ; }))
+        return false;
+    if (allOutside([&](const double *q) { return q[2] > farZ; }))
+        return false;
+    if (allOutside([&](const double *q) { return q[0] < -q[2] * tanX; }))
+        return false;
+    if (allOutside([&](const double *q) { return q[0] > q[2] * tanX; }))
+        return false;
+    if (allOutside([&](const double *q) { return q[1] < -q[2] * tanY; }))
+        return false;
+    if (allOutside([&](const double *q) { return q[1] > q[2] * tanY; }))
+        return false;
+    return true;
+}
+
 std::vector<std::string> OrbitCamera::cameraArgs(int width, int height) const
 {
     double eye[3], r[3], u[3], f[3];

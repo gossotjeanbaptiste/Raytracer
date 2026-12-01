@@ -40,6 +40,10 @@ namespace Editor {
         float materialToWorldNormal[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; // row major 3x3
         RayTracer::AABB bounds;         // world-space bounding box
         bool unbounded = false;         // planes, infinite cylinders / cones
+        // Planes reflect with a true mirror image (quality mode)
+        bool planar = false;
+        float planePoint[3] = {0, 0, 0};
+        float planeNormal[3] = {0, 1, 0};
     };
 
     struct ViewLight {
