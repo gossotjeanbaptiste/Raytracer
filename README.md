@@ -149,6 +149,21 @@ Dans la scène rendue par la machine principale, une ligne par worker : `cluster
 
 Pour mesurer le gain du partitionnement de l'espace : `RAYTRACER_NO_BVH=1 ./raytracer scene.cfg` désactive le BVH (le temps de rendu est affiché à la fin).
 
+## 🖌️ Éditeur de scènes (en cours)
+
+Un éditeur graphique (GLFW + Dear ImGui + OpenGL 3.3) est dans [editor/](editor/). Le viewport est **rasterisé par le GPU**, ce qui coûte très peu même sur un GPU intégré. Le raytracer reste sur le CPU.
+
+```bash
+cmake -S editor -B editor/build              # télécharge GLFW et ImGui la première fois
+cmake --build editor/build --config Release
+editor/bin/raytracer_editor scenes/epic.cfg   # ou glisser un .cfg sur la fenêtre
+```
+
+- **Contrôles** : clic gauche pour orbiter, clic droit / molette pour déplacer, molette pour zoomer, `F` pour cadrer la sélection, `C` pour revenir à la caméra du fichier, `Ctrl+S` pour enregistrer.
+- **Fichiers** : le `.cfg` est lu et réécrit à l'identique ; seules les lignes modifiées changent, et les commentaires sont conservés. Le fichier est validé par le parser du raytracer avant d'être enregistré.
+- **Économie d'énergie** : la fenêtre ne redessine que lorsque quelque chose change, avec la synchronisation verticale activée. Au repos, elle ne consomme quasiment rien. Le GPU est détecté au démarrage ; sur un GPU intégré, le viewport reste en mode économe.
+- **Pas encore fait** : édition dans un inspecteur, gizmo de déplacement, lancement du raytracer depuis l'éditeur, maillage du tanglecube et de la Mandelbulb (affichés en boîtes), textures dans le viewport.
+
 ## 🔧 Commandes Make
 
 - `make` : Compiler le projet
