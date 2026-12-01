@@ -17,5 +17,8 @@ namespace RayTracer {
         // Clustering: "cluster: HOST PORT" lines (ignored when running as a worker)
         std::vector<std::pair<std::string, int>> workers;
         bool ignoreCluster = false;
+
+        // The editor can open scene pieces made for "include:" (no camera).
+        bool requireCamera = true;
     };
 }

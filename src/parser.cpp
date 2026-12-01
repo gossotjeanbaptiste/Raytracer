@@ -95,62 +95,11 @@ static bool validRGB(const std::vector<double> &v, std::size_t i)
 
 bool SceneParser::parseTransform(const std::vector<std::string> &tokens, State &state)
 {
-    static const char *USAGE = "expected 'transform: rotate|translate|scale x y z', "
-        "'transform: shear xy xz yx yz zx zy' or 'transform: matrix m00 m01 m02 m10 m11 m12 m20 m21 m22 [tx ty tz]'";
-    if (tokens.size() < 2) {
-        reportError(state.file, state.lineNum, USAGE);
-        return false;
-    }
-    std::vector<double> v;
-    if (!toNumbers(tokens, 2, v, state.file, state.lineNum))
-        return false;
-    const std::string &type = tokens[1];
-    if (type == "shear") {
-        if (v.size() != 6) {
-            reportError(state.file, state.lineNum, USAGE);
-            return false;
-        }
-        state.pendingTransform.shear(v[0], v[1], v[2], v[3], v[4], v[5]);
-        return true;
-    }
-    if (type == "matrix") {
-        if (v.size() != 9 && v.size() != 12) {
-            reportError(state.file, state.lineNum, USAGE);
-            return false;
-        }
-        Math::Matrix4 m;
-        for (int r = 0; r < 3; ++r)
-            for (int c = 0; c < 3; ++c)
-                m.m[r][c] = v[r * 3 + c];
-        if (v.size() == 12) {
-            m.m[0][3] = v[9];
-            m.m[1][3] = v[10];
-            m.m[2][3] = v[11];
-        }
-        if (std::abs(m.determinant3()) < 1e-12) {
-            reportError(state.file, state.lineNum, "transformation matrix is not invertible");
-            return false;
-        }
-        state.pendingTransform.applyMatrix(m);
-        return true;
-    }
-    if (v.size() != 3) {
-        reportError(state.file, state.lineNum, USAGE);
-        return false;
-    }
-    Math::Vector3D xyz(v[0], v[1], v[2]);
-    if (type == "rotate") {
-        state.pendingTransform.rotate(xyz);
-    } else if (type == "translate") {
-        state.pendingTransform.translate(xyz);
-    } else if (type == "scale") {
-        if (v[0] == 0.0 || v[1] == 0.0 || v[2] == 0.0) {
-            reportError(state.file, state.lineNum, "scale factors must not be zero");
-            return false;
-        }
-        state.pendingTransform.setScale(xyz);
-    } else {
-        reportError(state.file, state.lineNum, "unknown transform type '" + type + "'");
+    // Shared with the editor: see Transform::applyLine
+    std::string error;
+    std::vector<std::string> args(tokens.begin() + 1, tokens.end());
+    if (!state.pendingTransform.applyLine(args, error)) {
+        reportError(state.file, state.lineNum, error);
         return false;
     }
     return true;
@@ -617,7 +566,7 @@ bool SceneParser::finish(State &state)
             + " is never closed");
         return false;
     }
-    if (!state.cameraFound) {
+    if (!state.cameraFound && state.settings.requireCamera) {
         std::cerr << "Error: no camera defined in '" << state.file << "'\n";
         return false;
     }

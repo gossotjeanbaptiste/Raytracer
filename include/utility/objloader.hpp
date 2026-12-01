@@ -1,7 +1,9 @@
 #pragma once
 
 #include "../primitives/group.hpp"
+#include <array>
 #include <memory>
+#include <vector>
 #include <string>
 
 namespace RayTracer {
@@ -13,4 +15,8 @@ namespace RayTracer {
     // Throws std::runtime_error with "file:line: message" on error.
     std::shared_ptr<Group> loadOBJ(const std::string &path, const Math::Point3D &position,
         double scale, const Math::Vector4D &color, bool useBVH = true);
+
+    // Same parsing, but returns the raw triangles (used by the editor viewport).
+    std::vector<std::array<Math::Point3D, 3>> loadOBJTriangles(const std::string &path,
+        const Math::Point3D &position, double scale);
 }

@@ -4,6 +4,8 @@
 #include "../utility/math/matrix4.hpp"
 #include "iprimitive.hpp"
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace RayTracer {
     // Accumulates the "transform:" lines that precede a primitive (or a group).
@@ -31,6 +33,11 @@ namespace RayTracer {
             // 3x3 linear part (row major) + translation
             Transform &applyMatrix(const Math::Matrix4 &matrix);
             Transform &setPivot(const Math::Point3D &p);
+
+            // Applies one "transform:" line, given without the command itself
+            // (e.g. {"rotate", "0", "30", "0"}). Shared by the scene parser and the editor.
+            // Returns false and fills `error` if the line is invalid.
+            bool applyLine(const std::vector<std::string> &args, std::string &error);
 
             bool hasTransform() const { return !identity; }
             bool isInvertible() const;
