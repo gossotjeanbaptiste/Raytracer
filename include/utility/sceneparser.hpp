@@ -2,39 +2,34 @@
 
 #include "scene.hpp"
 #include "camera.hpp"
-#include "math/math.hpp"
-#include "../primitives/primitives.hpp"
-#include "../lights/light.hpp"
+#include "rendersettings.hpp"
+#include "../primitives/transform.hpp"
 #include <string>
-#include <sstream>
+#include <vector>
 
 namespace RayTracer {
+    // Reads a .cfg scene file: one command per line, '#' starts a comment.
+    // Primitives and lights are built through the Factory (see factory.hpp).
+    // Every error is reported on stderr with its line number; loadScene then returns false.
     class SceneParser {
         public:
-            static bool loadScene
-            (const std::string &filename, Scene &scene, Camera &camera, int &width, int &height);
-            static void createDemoScene(Scene &scene);
-        
+            static bool loadScene(const std::string &filename, Scene &scene,
+                Camera &camera, RenderSettings &settings);
+
         private:
-            // Transformation parsing
-            static bool parseTransform(std::istringstream &iss, Transform &pendingTransform, int lineNum);
-            // Primitive parsing
-            static bool parseSphere(std::istringstream &iss, Scene &scene, Transform &pendingTransform, int lineNum);
-            static bool parsePlane(std::istringstream &iss, Scene &scene, int lineNum);
-            static bool parseCylinder(std::istringstream &iss, Scene &scene, int lineNum);
-            static bool parseLimitedCylinder(std::istringstream &iss, Scene &scene, Transform &pendingTransform, int lineNum);
-            static bool parseCone(std::istringstream &iss, Scene &scene, Transform &pendingTransform, int lineNum);
-            static bool parseLimitedCone(std::istringstream &iss, Scene &scene, Transform &pendingTransform, int lineNum);
-            static bool parseDisk(std::istringstream &iss, Scene &scene, int lineNum);
-            static bool parseTriangle(std::istringstream &iss, Scene &scene, int lineNum);
-            static bool parseTorus(std::istringstream &iss, Scene &scene, Transform &pendingTransform, int lineNum);
-            
-            // Light parsing
-            static bool parseAmbientLight(std::istringstream &iss, Scene &scene, int lineNum);
-            static bool parseDirectionalLight(std::istringstream &iss, Scene &scene, int lineNum);
-            static bool parseAmbientOcclusion(std::istringstream &iss, Scene &scene, int lineNum);
-            
-            // Camera parsing
-            static bool parseCamera(std::istringstream &iss, Camera &camera, int &width, int &height, int lineNum);
+            struct State {
+                Scene &scene;
+                Camera &camera;
+                RenderSettings &settings;
+                Transform pendingTransform;
+                bool cameraFound = false;
+                int lineNum = 0;
+            };
+
+            static bool parseLine(const std::string &line, State &state);
+            static bool parseTransform(const std::vector<std::string> &tokens, State &state);
+            static bool parseCamera(const std::vector<double> &values, State &state);
+            static bool parseAntialiasing(const std::vector<double> &values, State &state);
+            static bool parseBackground(const std::vector<double> &values, State &state);
     };
 }
