@@ -185,7 +185,9 @@ plane: 0 2 -5 0 -1 0 200 200 200
 
 ## 10. Intersection Rayons : Approche Naive (O(n)) vs Acceleration Structures
 
-### Choix : Boucle O(n) sur toutes les primitives (pas de BVH/KD-tree)
+> **Mis à jour :** ce choix initial a été remplacé par un BVH (voir section 27). La boucle O(n) existe toujours pour les primitives infinies et peut être réactivée pour comparer (`RAYTRACER_NO_BVH=1`).
+
+### Choix initial : Boucle O(n) sur toutes les primitives (pas de BVH/KD-tree)
 **Implémentation:**
 ```cpp
 HitRecord Scene::raycast(const Ray &ray) const {
@@ -415,18 +417,20 @@ f.registerCreator("sphere", 7, 8, "x y z radius r g b [alpha]", [](const V &v) {
 
 ---
 
-## 21. Transformations : Pivot et Distance en Espace Monde
+## 21. Transformations : Matrice 4×4, Pivot, Shear
 
-### Choix : Rotation/scale autour de la position de l'objet, `t` recalculé en espace monde
+### Choix : une matrice homogène affine (`Math::Matrix4`) au lieu d'angles d'Euler stockés
 **Implémentation:**
-- `Transform` applique `scale → rotation → translation` autour d'un **pivot** (le centre / la position de la primitive, fourni par la Factory)
-- Les normales sont transformées par l'inverse-transposée (`R * S⁻¹`), correct même avec un scale non uniforme
-- Après l'intersection en espace local, `TransformedPrimitive` recalcule `t` à partir du point d'impact en espace monde
+- Chaque ligne `transform:` (rotate, scale, shear, matrix) est une matrice, composée **dans l'ordre d'écriture** : `L = Op * L`. Les translations s'additionnent.
+- Matrice finale objet → monde : `M = T(pivot + translation) * L * T(-pivot)`. Le **pivot** est la position de la primitive (fourni par la Factory) ou celui donné à `group:`.
+- `TransformedPrimitive` (Décorateur) envoie le rayon en espace local avec `M⁻¹`, appelle la primitive, puis renvoie le point avec `M` et la normale avec l'inverse-transposée `(M⁻¹)ᵀ` (correct avec scale non uniforme et shear).
+- **Convention** : toutes les primitives renvoient `t` tel que `point = origine + direction * t` pour le rayon *tel qu'il est donné*. Une transformation affine conserve ce paramètre, donc `t` est directement comparable entre objets (avant, certaines primitives renvoyaient une distance, d'autres un paramètre : mauvais objet le plus proche dans les objets transformés).
+- Une matrice non inversible (scale 0, shear « plat ») est refusée avec un message d'erreur.
 
 **Pourquoi ce choix ?**
+- Une seule représentation pour rotation, scale, shear et matrice utilisateur ; composer = multiplier
 - Sans pivot, `scale 2` sur une sphère en (2, 0, -3) la déplaçait en (4, 0, -6) : l'objet « orbitait » autour de l'origine
-- Le `t` local n'est pas comparable aux `t` des autres objets (direction locale mise à l'échelle) → mauvais objet le plus proche et ombres fausses
-- Une transformation s'applique à la primitive suivante **quel que soit son type** (avant, plan / cylindre / disque / triangle l'ignoraient et elle « fuyait » sur l'objet d'après)
+- Une transformation s'applique à la primitive suivante **quel que soit son type**, et aussi à un groupe ou à une scène importée
 
 ---
 
@@ -442,6 +446,7 @@ f.registerCreator("sphere", 7, 8, "x y z radius r g b [alpha]", [](const V &v) {
 **Pourquoi ce choix ?**
 - La résolution analytique de la quartique est numériquement instable (trous, faux positifs, filtre « 0.95 » nécessaire)
 - La marche + bissection est simple à expliquer, robuste et reste rapide grâce au rejet par sphère englobante
+- Le même code (`implicit.hpp`) sert au tanglecube et au ruban de Möbius
 
 ---
 
@@ -449,7 +454,69 @@ f.registerCreator("sphere", 7, 8, "x y z radius r g b [alpha]", [](const V &v) {
 
 - **Caméra** : `camera: x y z fov largeur hauteur [rx ry rz]`. La rotation (en degrés) oriente le repère avant / droite / haut de la caméra ; sans rotation, elle regarde vers +Z avec +Y vers le haut.
 - **Antialiasing** : `antialiasing: N` → suréchantillonnage régulier N×N par pixel, moyenne des couleurs. Simple et déterministe.
+- **Antialiasing adaptatif** : `antialiasing: adaptive PROFONDEUR SEUIL` → on échantillonne les 4 coins et le centre du pixel ; si une couleur diffère du centre de plus de SEUIL, le carré est découpé en 4 et on recommence (jusqu'à PROFONDEUR fois). Les zones unies coûtent 5 rayons, les bords sont lissés finement. Déterministe.
 - **Cylindre / cône limités** : les deux racines sont testées (la plus proche peut être hors de la hauteur, il faut alors prendre l'autre) et les extrémités sont fermées par des disques (« caps »).
+
+---
+
+## 24. Matériaux : un Décorateur de plus (`MaterialPrimitive`)
+
+### Choix : lignes `material:` en attente, comme `transform:`, appliquées par un Décorateur
+**Implémentation:**
+- `Material` : réflexion, indice de réfraction, Phong (ks, brillance), texture, normal map, mapping UV.
+- `MaterialPrimitive` enveloppe la primitive **à l'intérieur** du `TransformedPrimitive` : le point d'impact qu'il reçoit est en espace local, donc les textures « collent » à l'objet quand on le tourne ou le déplace.
+- Le matériau le plus intérieur gagne : un matériau posé sur un groupe n'est qu'un matériau par défaut pour ses enfants.
+- Textures (interface `ITexture`) : damier 3D et bruit de Perlin (« marbre » = sinus perturbé par la turbulence) sont **solides** (calculés sur le point 3D, pas besoin d'UV) ; la texture image utilise un mapping `planar`, `spherical` ou `cylindrical`.
+- Images : **PPM uniquement** (P3/P6), lues par notre propre loader — le sujet n'autorise pas de bibliothèque d'images.
+- Normal map : le pixel (r, g, b) donne une normale dans le repère tangent (tangente = direction où u augmente), perturbe la normale avant l'éclairage.
+
+**Pourquoi ce choix ?**
+- Aucune primitive n'a été modifiée pour gagner des matériaux (Open/Closed)
+- Même syntaxe que `transform:`, facile à lire dans les scènes
+
+---
+
+## 25. Phong, Réflexion, Réfraction
+
+- **Phong** : chaque lumière renvoie séparément un terme diffus (multiplié par la couleur de l'objet) et un terme spéculaire `ks * max(0, R·V)^n` (ajouté avec la couleur de la lumière : reflet blanc sous une lumière blanche). Le calcul est partagé (`phongShading`).
+- **Réflexion** : `couleur = (1 - r) * locale + r * trace(rayon réfléchi)`.
+- **Réfraction** : loi de Snell-Descartes avec l'indice du matériau, sur un objet transparent (`alpha` < 1). La Scene mémorise si le rayon **entre** ou **sort** de l'objet (`frontFace`, calculé avant de retourner la normale vers l'observateur) pour choisir `1/n` ou `n`. Réflexion totale interne gérée. Pas de Fresnel (choix de simplicité).
+- Rayons secondaires décalés le long de ±normale (pas le long du rayon) et limités par `MAX_DEPTH = 10`.
+- Les ombres restent calculées avec l'atténuation par `alpha` (pas de caustiques).
+
+---
+
+## 26. Graphe de Scène et Import : Composite (`Group`)
+
+- `group: [x y z]` … `end:` : les primitives entre les deux forment un `Group`, qui est lui-même une `IPrimitive` (**design pattern Composite**). Groupes imbricables, transformation et matériau d'un groupe appliqués à tout son contenu.
+- `include: fichier.cfg` : la scène importée devient un groupe implicite (donc transformable). Chemins relatifs au fichier qui inclut, détection des inclusions récursives, profondeur max 16. La caméra, l'antialiasing et le fond d'une scène importée sont ignorés (avertissement), ses lumières sont ajoutées.
+- Erreurs au format `fichier:ligne` (y compris dans les fichiers importés), `group:` non fermé ou `end:` orphelin → exit 84.
+
+---
+
+## 27. Partitionnement de l'Espace : BVH
+
+- Chaque primitive bornée fournit une boîte englobante (`boundingBox`) ; un objet transformé transforme les 8 coins de la boîte de sa primitive.
+- Chaque `Group` (la scène entière, les groupes, les meshes `.obj`) range ses enfants bornés dans un **BVH** : découpe récursive sur l'axe le plus long, à la médiane, feuilles de 4 objets. Un rayon ne teste que les boîtes qu'il traverse, et seulement si elles sont plus proches que le meilleur impact trouvé.
+- Les primitives infinies (plan, cylindre et cône infinis) restent dans une liste testée à part.
+- Mesures (`RAYTRACER_NO_BVH=1` pour comparer) : scène massive 11,6 s → 1,3 s ; 7 meshes de ~4 600 triangles : 0,2 s avec BVH contre plus de 10 minutes sans. Images identiques au pixel près avec et sans BVH.
+
+---
+
+## 28. Nouvelles Primitives
+
+- **Surfaces implicites** (tore, tanglecube, Möbius) : un helper commun (`implicit.hpp`) fait sphère englobante → marche à pas fixe → bissection sur le changement de signe → normale = gradient. Pour le Möbius, l'équation cubique décrit une surface infinie : on ne garde que les points à moins de la demi-largeur du cercle central, et on **continue** la marche après une racine rejetée (sinon trous).
+- **Mandelbulb** (fractale) : *sphere tracing* avec l'estimateur de distance classique (puissance 8) ; la précision demandée grandit avec la distance (un détail plus petit qu'un pixel n'apporte que du bruit) ; normale par différences centrales.
+- **.OBJ** : lignes `v` et `f` (formes `v`, `v/vt`, `v//vn`, `v/vt/vn`), indices négatifs, polygones triangulés en éventail, triangles dégénérés ignorés ; le mesh est un `Group` donc il profite du BVH.
+
+---
+
+## 29. Clustering
+
+- `./raytracer --worker PORT` sur chaque machine qui aide ; `cluster: HÔTE PORT` dans la scène de la machine principale.
+- Protocole TCP simple (entiers 32 bits, messages préfixés par leur longueur) : la scène (texte) est envoyée à chaque worker, qui la parse lui-même ; puis le maître distribue des blocs de 8 lignes depuis une file commune, qu'il consomme aussi avec ses propres threads.
+- Robustesse : connexion avec timeout, envoi/réception en boucle, pas de `SIGPIPE`, un worker qui tombe rend son bloc à la file, et un filet de sécurité rend en local les blocs restants. Le résultat est identique octet par octet à un rendu local (scène sans occlusion ambiante, qui est aléatoire).
+- Le socket POSIX est encapsulé dans une classe RAII `Socket` (libc uniquement, autorisée par le sujet).
 
 ---
 
