@@ -8,14 +8,15 @@ Raytracer simule la propagation de la lumière dans une scène 3D en lançant un
 
 ## ✨ Fonctionnalités
 
-- 🧊 **Primitives géométriques** : sphère, plan, cylindre (infini/limité avec caps), cône (infini/limité avec base), disque, triangle, tore
-- 🔄 **Transformations** : translation, rotation et mise à l'échelle, appliquées à n'importe quelle primitive (autour de sa propre position)
-- 💡 **Éclairages multiples et colorés** : lumière ambiante, lumières directionnelles, lumières ponctuelles, occlusion ambiante
+- 🧊 **Primitives géométriques** : sphère, plan, cylindre (infini/limité avec caps), cône (infini/limité avec base), disque, triangle, tore, tanglecube, ruban de Möbius, fractale (Mandelbulb), fichiers `.obj`
+- 🔄 **Transformations** : translation, rotation, mise à l'échelle, cisaillement (shear) et matrice de transformation, appliquées à n'importe quelle primitive ou groupe
+- 🌳 **Graphe de scène** : groupes imbriqués (`group:` … `end:`) et import d'une scène dans une scène (`include:`)
+- 💡 **Éclairages multiples et colorés** : lumière ambiante, lumières directionnelles, lumières ponctuelles, occlusion ambiante, modèle de Phong (reflets spéculaires)
 - 🌑 **Ombres portées** : pour les lumières directionnelles et ponctuelles (atténuées par les objets transparents)
-- 🪟 **Transparence** : lancer de rayons récursif avec canal alpha par objet
+- 🪟 **Matériaux** : transparence, réfraction, réflexion, damier et bruit de Perlin procéduraux, texture depuis un fichier, normal mapping
 - 🎥 **Caméra orientable** : position, champ de vision et rotation
-- ✨ **Antialiasing** : suréchantillonnage N×N par pixel
-- ⚡ **Rendu multithread** : répartition des pixels entre threads via un compteur atomique (load balancing automatique)
+- ✨ **Antialiasing** : suréchantillonnage N×N ou adaptatif
+- ⚡ **Optimisations** : multithreading (compteur atomique), partitionnement de l'espace (BVH), clustering sur plusieurs machines
 - 🖼️ **Export PPM** : génération d'images au format PPM binaire (P6), sans dépendance externe
 - 📝 **Scènes en texte** : fichiers `.cfg` lisibles, avec messages d'erreur précis (numéro de ligne)
 
@@ -66,13 +67,17 @@ Le dossier [scenes/](scenes/) regroupe des exemples prêts à l'emploi (primitiv
 Raytracer/
 ├── main.cpp                # Point d'entrée : arguments, écriture du PPM
 ├── include/                 # Fichiers d'en-tête
-│   ├── lights/              # ILight, AmbientLight, DirectionalLight, PointLight, AmbientOcclusion
-│   ├── primitives/          # IPrimitive, Sphere, Plane, Cone, Cylinder, Disk, Triangle, Torus...
-│   └── utility/             # Camera, Ray, Scene, SceneParser, Factory, multithreading
-│       └── math/            # Point3D, Vector3D, Vector4D
+│   ├── lights/              # ILight, AmbientLight, DirectionalLight, PointLight, AmbientOcclusion, Phong
+│   ├── materials/           # Material, MaterialPrimitive, textures (damier, Perlin, image), Image (PPM)
+│   ├── network/             # Socket (POSIX), Cluster (maître / workers)
+│   ├── primitives/          # IPrimitive, Sphere, Plane, Cone, Cylinder, Torus, Tanglecube, Mobius, Mandelbulb, Group (BVH), Transform...
+│   └── utility/             # Camera, Ray, Scene, SceneParser, Factory, ObjLoader, multithreading
+│       └── math/            # Point3D, Vector3D, Vector4D, Matrix4
 ├── src/                     # Implémentations (miroir de include/)
 ├── scenes/                  # Fichiers de scène d'exemple (.cfg)
-└── screenshots/             # Rendus d'exemple (.ppm)
+│   ├── assets/              # Textures / normal maps (.ppm) et modèles (.obj) des démos
+│   └── parts/               # Morceaux de scène faits pour être importés (include:)
+└── screenshots/             # Rendu de chaque scène (.ppm)
 ```
 
 ## 🗺️ Format des Scènes
@@ -82,7 +87,7 @@ Les scènes sont définies dans `scenes/` avec le format suivant (une instructio
 | Commande | Paramètres |
 |---|---|
 | `camera:` (obligatoire, une seule fois) | `x y z fov largeur hauteur [rx ry rz]` — fov vertical en degrés, rotation en degrés |
-| `antialiasing:` | `N` — N×N échantillons par pixel (1 à 16) |
+| `antialiasing:` | `N` — N×N échantillons par pixel (1 à 16), ou `adaptive PROFONDEUR SEUIL` — subdivise un pixel (jusqu'à PROFONDEUR fois, 1 à 6) seulement si les couleurs diffèrent de plus de SEUIL (1 à 255) |
 | `background:` | `r g b` — couleur du fond |
 | `sphere:` | `x y z rayon r g b [alpha]` |
 | `plane:` | `x y z nx ny nz r g b [alpha]` |
@@ -90,12 +95,29 @@ Les scènes sont définies dans `scenes/` avec le format suivant (une instructio
 | `cone:` / `limited_cone:` | `x y z hauteur rayon_base ax ay az r g b [alpha]` — (x, y, z) est le sommet, l'axe pointe vers la base |
 | `disk:` | `x y z rayon nx ny nz r g b [alpha]` |
 | `triangle:` | `x1 y1 z1 x2 y2 z2 x3 y3 z3 r g b [alpha]` |
-| `torus:` | `x y z grand_rayon petit_rayon r g b [alpha]` |
+| `torus:` | `x y z grand_rayon petit_rayon r g b [alpha]` — dans le plan XY |
+| `tanglecube:` | `x y z échelle r g b [alpha]` |
+| `mobius:` | `x y z rayon demi_largeur r g b [alpha]` — dans le plan XY |
+| `mandelbulb:` | `x y z échelle puissance itérations r g b [alpha]` — fractale (puissance 2 à 16, itérations 1 à 64) |
+| `obj:` | `FICHIER.obj x y z échelle r g b [alpha]` — `v` et `f` (`v`, `v/vt`, `v//vn`, `v/vt/vn`, indices négatifs, polygones) |
 | `ambient:` | `intensité r g b` |
 | `directional:` | `dx dy dz intensité r g b` — direction dans laquelle la lumière voyage |
 | `point:` | `x y z intensité r g b` |
 | `ambientocclusion:` | `intensité r g b nb_samples distance` |
-| `transform: rotate/translate/scale` | `x y z` — s'applique à la primitive suivante (cumulable) ; rotation en degrés |
+| `transform: rotate/translate/scale` | `x y z` — s'applique à la primitive (ou au groupe / à l'include) suivant ; rotation en degrés |
+| `transform: shear` | `xy xz yx yz zx zy` — x' = x + xy·y + xz·z, y' = yx·x + y + yz·z, z' = zx·x + zy·y + z |
+| `transform: matrix` | `m00 m01 m02 m10 m11 m12 m20 m21 m22 [tx ty tz]` — partie linéaire ligne par ligne + translation |
+| `material: reflection` | `R` — 0 (mat) à 1 (miroir) |
+| `material: refraction` | `IOR` — indice de réfraction (verre ≈ 1.5), avec un `alpha` < 1 |
+| `material: phong` | `KS BRILLANCE` — reflet spéculaire |
+| `material: chessboard` / `perlin` | `r g b r g b TAILLE` — texture procédurale (damier 3D / marbre) |
+| `material: texture` | `FICHIER.ppm planar\|spherical\|cylindrical ÉCHELLE` |
+| `material: normalmap` | `FICHIER.ppm planar\|spherical\|cylindrical ÉCHELLE FORCE` |
+| `group:` … `end:` | `[x y z]` — groupe (imbricable) ; le point optionnel est le pivot des rotations / scales |
+| `include:` | `FICHIER.cfg` — importe primitives et lumières d'une autre scène (sa caméra est ignorée) |
+| `cluster:` | `HÔTE PORT` — machine qui aide au rendu (voir ci-dessous) |
+
+Les lignes `transform:` et `material:` s'accumulent et s'appliquent à la **prochaine** primitive, au prochain `group:` ou au prochain `include:`. Elles s'enchaînent dans l'ordre d'écriture. Un matériau défini sur un groupe sert de matériau par défaut à ses enfants. Les chemins de fichiers sont relatifs au fichier de scène. Les lumières ne sont pas affectées par les groupes et les transformations.
 
 Exemple :
 
@@ -113,7 +135,19 @@ directional: -1 -1.5 1 0.8 255 255 255
 point: 2 3 -2 0.5 255 220 180
 ```
 
-D'autres exemples sont disponibles dans [scenes/demo.cfg](scenes/demo.cfg) et le reste du dossier [scenes/](scenes/).
+D'autres exemples sont disponibles dans [scenes/demo.cfg](scenes/demo.cfg) et le reste du dossier [scenes/](scenes/) : une scène par fonctionnalité (`material_*`, `texture_*`, `transform_*`, `scene_graph`, `import_scene`, `obj_file`, `mandelbulb`...).
+
+## 🖧 Clustering (rendu sur plusieurs machines)
+
+Sur chaque machine qui aide, depuis la racine du dépôt :
+
+```bash
+./raytracer --worker 4242
+```
+
+Dans la scène rendue par la machine principale, une ligne par worker : `cluster: 192.168.1.20 4242`. La machine principale envoie la scène aux workers, puis distribue des blocs de 8 lignes depuis une file commune ; elle rend aussi des blocs elle-même. Un worker injoignable est ignoré (avertissement), et le bloc d'un worker qui tombe en cours de route est remis dans la file : l'image est toujours complète. Les fichiers utilisés par la scène (`include:`, `obj:`, textures) doivent exister aux mêmes chemins relatifs sur les workers. Exemple : [scenes/cluster_demo.cfg](scenes/cluster_demo.cfg).
+
+Pour mesurer le gain du partitionnement de l'espace : `RAYTRACER_NO_BVH=1 ./raytracer scene.cfg` désactive le BVH (le temps de rendu est affiché à la fin).
 
 ## 🔧 Commandes Make
 
@@ -128,7 +162,9 @@ D'autres exemples sont disponibles dans [scenes/demo.cfg](scenes/demo.cfg) et le
 
 - `IPrimitive` (`hit`) et `ILight` (`illuminate`) sont des interfaces abstraites implémentées par chaque primitive/lumière concrète (polymorphisme, principe Open/Closed)
 - **Design pattern Factory** : le parser crée primitives et lumières via un registre « mot-clé → fonction de création » ([factory.hpp](include/utility/factory.hpp)) ; ajouter une primitive ne demande pas de modifier le parser
-- **Design pattern Décorateur** : les transformations sont appliquées via `TransformedPrimitive` plutôt qu'en modifiant chaque primitive
+- **Design pattern Décorateur** : les transformations (`TransformedPrimitive`) et les matériaux (`MaterialPrimitive`) enveloppent n'importe quelle primitive sans la modifier
+- **Design pattern Composite** : un `Group` de primitives est lui-même une primitive (graphe de scène, meshes `.obj`, racine de la scène)
+- **Partitionnement de l'espace** : chaque `Group` range ses enfants bornés dans un BVH (boîtes englobantes) ; sur la scène massive le rendu passe de 11,6 s à 1,3 s
 - Les objets de scène sont stockés via `std::shared_ptr` pour une gestion mémoire sûre
 - Le rendu multithread distribue les pixels via un compteur atomique, équilibrant automatiquement la charge entre threads
 
