@@ -388,7 +388,7 @@
 **Thread (Fil d'Exécution)**
 - Exécution parallèle du code
 - CPU multi-core peut exécuter plusieurs threads simultanément
-- Raytracer crée N threads (N = hardware_concurrency)
+- Raytracer crée N threads (N = hardware_concurrency - 1)
 - Chaque thread = calcule 1 pixel indépendamment
 
 **Tile (Tuile)**

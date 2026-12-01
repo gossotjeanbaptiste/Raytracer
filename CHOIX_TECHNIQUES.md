@@ -5,8 +5,9 @@
 ### Choix : `IPrimitive` et `ILight` comme classes abstraites
 **Implémentation:**
 - Toutes les primitives (Sphère, Cylindre, Cône, etc.) héritent de `IPrimitive`
-- Tous les éclairages (Ambient, Directional, AmbientOcclusion) héritent de `ILight`
-- Utilisation de méthodes virtuelles pures
+- Tous les éclairages (Ambient, Directional, Point, AmbientOcclusion) héritent de `ILight`
+- Utilisation de méthodes virtuelles pures : `IPrimitive::hit(ray)` et `ILight::illuminate(hit, scene)`
+- Chaque lumière calcule elle-même sa contribution (diffus, ombre portée, occlusion) : la `Scene` se contente de sommer `illuminate()` sur toutes les lumières, sans jamais tester le type concret (pas de `dynamic_cast`)
 
 **Pourquoi ce choix ?**
 - **Extensibilité** : Ajouter une nouvelle primitive = créer une classe qui hérite de `IPrimitive` sans modifier le code existant (principe Open/Closed)
@@ -94,7 +95,7 @@ std::size_t currentTask = nextTask.fetch_add(1, std::memory_order_relaxed);
   - Exemple : Pixel avec beaucoup de géométrie vs pixel vide
 - **Pas de synchronisation** : Utilisation de `fetch_add` atomique (non-blocking)
 - **Cache friendly** : Accès séquentiel à `renderedPixels` vector (contiguous memory)
-- **Scalabilité** : Nombre de threads = `hardware_concurrency` (adapte automatiquement)
+- **Scalabilité** : Nombre de threads = `hardware_concurrency() - 1` (un cœur reste libre pour garder la machine réactive ; 1 thread minimum si la valeur est inconnue)
 - **Alternative rejetée** : Diviser l'image en tiles → workload imbalancé, synchronisation supplémentaire
 
 ---
@@ -207,13 +208,17 @@ HitRecord Scene::raycast(const Ray &ray) const {
 
 ---
 
-## 11. Éclairage : Modèle Phong Simplifié (Ambient + Directional + AO)
+## 11. Éclairage : Lambert + Ombres Portées (Ambient + Directional + Point + AO)
 
-### Choix : Pas de Specular, Pas de Global Illumination
+### Choix : Diffus de Lambert avec ombres portées, pas de Specular, pas de Global Illumination
 **Implémentation:**
 - Lumière ambiante : illumination globale simplifiée
-- Lumière directionnelle : ombrage basique
-- Ambient Occlusion : shadow approximation
+- Lumière directionnelle : diffus `max(0, N·L)` + **ombre portée** (rayon d'ombre vers la lumière, à l'infini)
+- Lumière ponctuelle : diffus + ombre portée limitée à la distance de la lumière
+- Ambient Occlusion : approximation de l'occlusion locale
+- Les rayons d'ombre traversent les objets semi-transparents en perdant `alpha` à chaque traversée (`Scene::transmittance`)
+- Les rayons secondaires partent de `point + normal * 1e-4` pour éviter l'auto-intersection (« shadow acne »)
+- La normale est toujours orientée vers l'observateur (« face-forward ») avant l'éclairage
 
 **Pourquoi ce choix ?**
 - **Perf/Qualité tradeoff** : Phong = bon résultat rapide
@@ -255,11 +260,11 @@ if (line == "sphere...") {
 ### Choix : Récursion avec profondeur max (10) plutôt que probabiliste
 **Implémentation:**
 ```cpp
-Math::Vector3D Scene::traceRayWithTransparency(const Ray &ray, int maxDepth = 10) const {
-    if (maxDepth == 0) return backgroundColor;
-    // ... intersection
-    // Si transparent (alpha < 1.0), continuer récursivement
-    return shade(...) + traceRayWithTransparency(refractedRay, maxDepth - 1);
+Math::Vector3D Scene::traceRay(const Ray &ray, int depth = MAX_DEPTH) const {
+    if (depth <= 0) return backgroundColor;
+    // ... intersection + éclairage
+    // Si transparent (alpha < 1.0), on continue le rayon derrière l'objet
+    return behind * (1 - alpha) + color * alpha;
 }
 ```
 
@@ -278,10 +283,8 @@ Math::Vector3D Scene::traceRayWithTransparency(const Ray &ray, int maxDepth = 10
 ### Choix : Logging détaillé avec numéro de ligne plutôt que silent failures
 **Implémentation:**
 ```cpp
-if (!parseCamera(..., lineNum)) {
-    std::cerr << "Line " << lineNum << ": Invalid camera format\n";
-    return false;
-}
+reportError(state.lineNum, "wrong number of parameters for 'sphere:' (expected: ...)");
+// -> "Error: line 12: wrong number of parameters for 'sphere:' (...)" sur stderr, puis exit 84
 ```
 
 **Pourquoi ce choix ?**
@@ -297,11 +300,8 @@ if (!parseCamera(..., lineNum)) {
 **Implémentation:**
 ```cpp
 file << "P6\n" << width << " " << height << "\n255\n";
-for (auto &pixel : pixels) {
-    file.put(static_cast<unsigned char>(clamp(pixel.x)));
-    file.put(static_cast<unsigned char>(clamp(pixel.y)));
-    file.put(static_cast<unsigned char>(clamp(pixel.z)));
-}
+// tous les pixels sont convertis en octets puis écrits en un seul write()
+file.write(bytes.data(), bytes.size());
 ```
 
 **Pourquoi ce choix ?**
@@ -390,6 +390,66 @@ for (int i = 0; i < sampleCount; ++i) {
 - **Flexibilité** : Augmenter sampleCount = qualité progressive
 - **Implémentation simple** : Random > grid pattern complex
 - **Alternative rejetée** : Grid pattern → artefacts réguliers visibles
+
+---
+
+## 20. Factory : Création des Primitives et Lumières
+
+### Choix : Registre « mot-clé → fonction de création » (2e design pattern, avec le Décorateur)
+**Implémentation:** (`include/utility/factory.hpp`, `src/factory.cpp`)
+```cpp
+f.registerCreator("sphere", 7, 8, "x y z radius r g b [alpha]", [](const V &v) {
+    if (v[3] <= 0.0 || !validColor(v, 4)) return INVALID;
+    Math::Point3D c(v[0], v[1], v[2]);
+    return make(std::make_shared<Sphere>(c, v[3], colorAt(v, 4)), c);
+});
+// Parser : defaultPrimitiveFactory().find(name)->create(values)
+```
+
+**Pourquoi ce choix ?**
+- **Open/Closed** : ajouter une primitive = une classe + un `registerCreator`, le parser ne change pas
+- **Fin du if/else géant** : le parser ne connaît aucune classe concrète
+- **Validation centralisée** : nombre de paramètres (min/max, alpha optionnel) et message d'usage déclarés au même endroit
+- **Template** : le même `Factory<Product>` sert pour `IPrimitive` et `ILight`
+- **Alternative rejetée** : une fonction `parseXxx` par primitive → code dupliqué et oublis (certaines primitives ignoraient l'alpha ou les transformations)
+
+---
+
+## 21. Transformations : Pivot et Distance en Espace Monde
+
+### Choix : Rotation/scale autour de la position de l'objet, `t` recalculé en espace monde
+**Implémentation:**
+- `Transform` applique `scale → rotation → translation` autour d'un **pivot** (le centre / la position de la primitive, fourni par la Factory)
+- Les normales sont transformées par l'inverse-transposée (`R * S⁻¹`), correct même avec un scale non uniforme
+- Après l'intersection en espace local, `TransformedPrimitive` recalcule `t` à partir du point d'impact en espace monde
+
+**Pourquoi ce choix ?**
+- Sans pivot, `scale 2` sur une sphère en (2, 0, -3) la déplaçait en (4, 0, -6) : l'objet « orbitait » autour de l'origine
+- Le `t` local n'est pas comparable aux `t` des autres objets (direction locale mise à l'échelle) → mauvais objet le plus proche et ombres fausses
+- Une transformation s'applique à la primitive suivante **quel que soit son type** (avant, plan / cylindre / disque / triangle l'ignoraient et elle « fuyait » sur l'objet d'après)
+
+---
+
+## 22. Tore : Recherche de Racine Robuste au lieu de la Formule de Ferrari
+
+### Choix : Marche le long du rayon + bissection, dans la sphère englobante
+**Implémentation:**
+- `f(p) = (|p|² + R² − r²)² − 4R²(x² + y²)` (tore dans le plan XY)
+- Intersection avec la sphère englobante de rayon `R + r` → intervalle `[t0, t1]` (rejet immédiat de la majorité des rayons)
+- Pas de marche = `r / 4` pour ne pas rater le tube, puis 40 itérations de bissection sur le changement de signe
+- Normale = gradient de `f`
+
+**Pourquoi ce choix ?**
+- La résolution analytique de la quartique est numériquement instable (trous, faux positifs, filtre « 0.95 » nécessaire)
+- La marche + bissection est simple à expliquer, robuste et reste rapide grâce au rejet par sphère englobante
+
+---
+
+## 23. Caméra, Antialiasing et Formes Limitées Fermées
+
+- **Caméra** : `camera: x y z fov largeur hauteur [rx ry rz]`. La rotation (en degrés) oriente le repère avant / droite / haut de la caméra ; sans rotation, elle regarde vers +Z avec +Y vers le haut.
+- **Antialiasing** : `antialiasing: N` → suréchantillonnage régulier N×N par pixel, moyenne des couleurs. Simple et déterministe.
+- **Cylindre / cône limités** : les deux racines sont testées (la plus proche peut être hors de la hauteur, il faut alors prendre l'autre) et les extrémités sont fermées par des disques (« caps »).
 
 ---
 
