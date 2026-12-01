@@ -1,99 +1,85 @@
-#include <iostream>
-#include <fstream>
-#include <memory>
+#include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <exception>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
 #include "raytracer.hpp"
 
-const int MAX_COLOR = 255;
+static const char *OUTPUT_FILE = "output.ppm";
+static const int EXIT_ERROR = 84;
 
-void printUsage(const char *prog) {
-    std::cerr << "USAGE: " << prog << " <SCENE_FILE>\n";
-    std::cerr << "SCENE_FILE: scene configuration\n";
+static void printUsage(std::ostream &out)
+{
+    out << "USAGE: ./raytracer <SCENE_FILE>\n\n"
+        << "\tSCENE_FILE: scene configuration\n\n"
+        << "The image is written to " << OUTPUT_FILE << " (binary PPM).\n";
 }
 
-bool checkArguments(int argc, char **argv) {
-    bool isHelp = (argc == 2 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0));
-    bool isError = (argc != 2);
+static unsigned char toByte(double value)
+{
+    return static_cast<unsigned char>(std::clamp(std::lround(value), 0L, 255L));
+}
 
-    if (isHelp) {
-        std::cout << "USAGE: ./raytracer <SCENE_FILE>\n";
-        std::cout << "SCENE_FILE: scene configuration\n";
+static bool writePPM(const std::string &filename, const std::vector<Math::Vector3D> &pixels,
+    int width, int height)
+{
+    std::ofstream file(filename, std::ios::binary);
+    if (!file.is_open()) {
+        std::cerr << "Error: could not open '" << filename << "' for writing\n";
         return false;
     }
-    if (isError) {
-        printUsage(argv[0]);
-        return false;
-    }
-    return true;
-}
-
-std::string getOutputFilename() {
-    std::string output_filename = "output.ppm";
-    std::cout << "Output filename [output.ppm]: ";
-    std::cout.flush();
-    
-    std::string user_input;
-    if (std::getline(std::cin, user_input) && !user_input.empty()) {
-        output_filename = user_input;
-    }
-    return output_filename;
-}
-
-bool loadScene(const char *filename, RayTracer::Scene &scene, RayTracer::Camera &cam, int &width, int &height) {
-    if (!RayTracer::SceneParser::loadScene(filename, scene, cam, width, height)) {
-        std::cerr << "Error: Failed to load scene from " << filename << "\n";
-        return false;
-    }
-    return true;
-}
-
-void writePPMHeader(std::ofstream &file, int width, int height) {
-    file << "P3\n";
-    file << width << " " << height << "\n";
-    file << MAX_COLOR << "\n";
-}
-
-void writePPMPixels(std::ofstream &file, const std::vector<Math::Vector3D> &pixels) {
+    file << "P6\n" << width << " " << height << "\n255\n";
+    std::vector<unsigned char> bytes;
+    bytes.reserve(pixels.size() * 3);
     for (const Math::Vector3D &color : pixels) {
-        int r = static_cast<int>(std::max(0.0, std::min(255.0, color.x)));
-        int g = static_cast<int>(std::max(0.0, std::min(255.0, color.y)));
-        int b = static_cast<int>(std::max(0.0, std::min(255.0, color.z)));
-        file << r << " " << g << " " << b << "\n";
+        bytes.push_back(toByte(color.x));
+        bytes.push_back(toByte(color.y));
+        bytes.push_back(toByte(color.z));
     }
+    file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!file) {
+        std::cerr << "Error: failed to write '" << filename << "'\n";
+        return false;
+    }
+    return true;
+}
+
+static int run(int argc, char **argv)
+{
+    if (argc == 2 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0)) {
+        printUsage(std::cout);
+        return 0;
+    }
+    if (argc != 2) {
+        printUsage(std::cerr);
+        return EXIT_ERROR;
+    }
+
+    RayTracer::Scene scene;
+    RayTracer::Camera camera;
+    RayTracer::RenderSettings settings;
+    if (!RayTracer::SceneParser::loadScene(argv[1], scene, camera, settings))
+        return EXIT_ERROR;
+
+    std::vector<Math::Vector3D> pixels = RayTracer::renderMultithreaded(scene, camera, settings);
+    if (!writePPM(OUTPUT_FILE, pixels, settings.width, settings.height))
+        return EXIT_ERROR;
+    std::cout << "Image generated: " << OUTPUT_FILE << " ("
+              << settings.width << "x" << settings.height << ")\n";
+    return 0;
 }
 
 int main(int argc, char **argv)
 {
-    if (!checkArguments(argc, argv))
-        return 84;
-
-    int width = 1920;
-    int height = 1080;
-
-    std::string output_filename = getOutputFilename();
-    std::ofstream output_file(output_filename);
-    if (!output_file.is_open()) {
-        std::cerr << "Error: Could not open " << output_filename << " for writing\n";
-        return 84;
+    try {
+        return run(argc, argv);
+    } catch (const std::exception &e) {
+        std::cerr << "Error: " << e.what() << "\n";
+    } catch (...) {
+        std::cerr << "Error: unknown failure\n";
     }
-
-    RayTracer::Scene scene;
-    RayTracer::Camera cam(
-        RayTracer::Rectangle3D(
-            Math::Point3D(-1.0, -1.0, -1.0),
-            Math::Vector3D(2.0, 0.0, 0.0),
-            Math::Vector3D(0.0, 2.0, 0.0)
-        )
-    );
-
-    if (!loadScene(argv[1], scene, cam, width, height))
-        return 84;
-
-    writePPMHeader(output_file, width, height);
-    std::vector<Math::Vector3D> renderedPixels = RayTracer::renderMultithreaded(scene, cam, width, height);
-    writePPMPixels(output_file, renderedPixels);
-
-    output_file.close();
-    std::cout << "Image generated: " << output_filename << " (" << width << "x" << height << ")\n";
-    return 0;
+    return EXIT_ERROR;
 }

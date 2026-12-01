@@ -6,66 +6,39 @@
 ##
 
 PROJECT_NAME = raytracer
-CXXFLAGS = -Wall -Wextra -Werror -pthread
-SRC = main.cpp $(shell find src -name "*.cpp")
-SRC_SEGV = main.cpp $(shell find src -name "*.cpp")
 CXX = clang++
-LIB_CRITERION = -lcriterion --coverage
-OBJ = $(SRC:.cpp=.o)
+CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -O3 -pthread -MMD -MP
 INCL = -I include/
+SRC = main.cpp $(shell find src -name "*.cpp")
+OBJ = $(SRC:.cpp=.o)
+DEP = $(OBJ:.o=.d)
 
 all: $(PROJECT_NAME)
 
 $(PROJECT_NAME): $(OBJ)
-		$(CXX) -o $(PROJECT_NAME) $(OBJ) $(INCL) $(CXXFLAGS)
+		$(CXX) -o $(PROJECT_NAME) $(OBJ) $(CXXFLAGS)
 
 %.o: %.cpp
 		$(CXX) $(CXXFLAGS) $(INCL) -c $< -o $@
 
-start :
-		@mv gitignore.txt .gitignore
-		@mv src/project.cpp src/$(PROJECT_NAME).cpp
-
 clean:
-		@rm -f $(OBJ)
+		@rm -f $(OBJ) $(DEP)
 
 fclean: clean
-		@rm -f a.out
 		@rm -f $(PROJECT_NAME)
-		@rm -f *~
-		@rm -f coding-style-reports.log
-		@rm -f *.gcno
-		@rm -f *.gcda
-		@rm -f *.out
-		@rm -f *#
-		@echo "Everything has been cleaned, do make to have a \
-new libmy and compilation"
+		@rm -f output.ppm
+		@rm -f *~ *# coding-style-reports.log
 
 re: fclean all
 
 cs: fclean
-		clear
-		@echo "All none compliant file for coding style \
-has been cleaned, do make to have a \
-new libmy and compilation"
 		coding-style . .
 		cat coding-style-reports.log
 		rm -f coding-style-reports.log
 
+debug: CXXFLAGS += -g3 -O0
+debug: re
 
-unit_tests: fclean
-		make all
-		$(CXX) -o unit_tests tests/*.cpp $(INCL) $(LIB_CRITERION)
+-include $(DEP)
 
-
-tests_run: unit_tests
-		./unit_tests
-		gcovr --exclude tests/
-		gcovr --exclude tests/ --branches
-		make fclean
-
-
-segfault:
-		$(CXX) -o $(PROJECT_NAME) -g $(SRC_SEGV) $(INCL) $(CXXFLAGS)
-
-.PHONY: cs all clean fclean re
+.PHONY: all clean fclean re cs debug
