@@ -36,9 +36,12 @@ using Math::Point3D;
 using Math::Vector3D;
 
 namespace {
-    const float LEFT_PANEL_WIDTH = 300.0f;
+    const float LEFT_PANEL_WIDTH = 300.0f;   // at 100 % interface scale
     const float RIGHT_PANEL_WIDTH = 390.0f;
-    const float STATUS_BAR_HEIGHT = 28.0f;
+    const float BASE_FONT_SIZE = 17.0f;
+    // Interface scale presets (like a game's "GUI scale"); 0 = automatic
+    const float SCALE_PRESETS[] = {0.0f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f};
+    const int SCALE_PRESET_COUNT = 8;
     const double PI = 3.14159265358979323846;
 
     double now()
@@ -113,6 +116,8 @@ namespace {
         bool canRotateScale = false;
         std::string why;
         // Drag state
+        double startPivot[3] = {0, 0, 0};
+        double startAxes[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
         Document startDoc;
         NodePath path;
         double startParam = 0.0;
@@ -123,6 +128,7 @@ namespace {
     };
 
     enum class Confirm { None, Open, Reload, Quit };
+    void loadFont(float size);
 
     struct App {
         GLFWwindow *window = nullptr;
@@ -146,6 +152,12 @@ namespace {
         std::string confirmTarget;
         char pathBuffer[1024] = {0};
         bool forceRenderTab = false;
+
+        // Interface scale and visibility
+        int scaleChoice = 0;              // index in SCALE_PRESETS (0 = automatic)
+        float uiScale = 0.0f;             // scale currently applied (fonts + style)
+        bool uiHidden = false;            // F1: only the 3D view
+        std::string settingsPath;         // editor_settings.ini next to the executable
 
         // Render tab
         ProgressiveRenderer renderer;
@@ -173,6 +185,92 @@ namespace {
         bool pressOnGizmo = false;
         ImVec2 pressPos;
         bool dragged = false;
+
+        // ---------------- Interface scale ----------------
+
+        float autoScale() const
+        {
+            float xs = 1.0f, ys = 1.0f;
+            glfwGetWindowContentScale(window, &xs, &ys);
+            float byHeight = 1.0f;
+            if (const GLFWvidmode *mode = glfwGetVideoMode(glfwGetPrimaryMonitor()))
+                byHeight = std::round(mode->height / 1080.0f * 4.0f) / 4.0f; // 1400 px -> 1.25
+            return std::clamp(std::max(xs, byHeight), 1.0f, 3.0f);
+        }
+
+        float targetScale() const
+        {
+            return scaleChoice == 0 ? autoScale() : SCALE_PRESETS[scaleChoice];
+        }
+
+        float px(float value) const
+        {
+            return value * uiScale;
+        }
+
+        // Side panels grow with the interface scale but keep at least ~45 % of the window for the view.
+        float leftWidth() const
+        {
+            return std::min(px(LEFT_PANEL_WIDTH), ImGui::GetIO().DisplaySize.x * 0.24f);
+        }
+
+        float rightWidth() const
+        {
+            return std::min(px(RIGHT_PANEL_WIDTH), ImGui::GetIO().DisplaySize.x * 0.31f);
+        }
+
+        // Rebuilds the font atlas and the style when the scale changes (between two frames).
+        void applyUiScale()
+        {
+            float target = targetScale();
+            if (std::abs(target - uiScale) < 1e-4f)
+                return;
+            uiScale = target;
+            ImGuiIO &io = ImGui::GetIO();
+            io.Fonts->Clear();
+            loadFont(std::round(BASE_FONT_SIZE * uiScale));
+            ImGui_ImplOpenGL3_DestroyFontsTexture();
+            ImGui_ImplOpenGL3_CreateFontsTexture();
+            ImGuiStyle style;
+            ImGui::StyleColorsDark(&style);
+            style.ScaleAllSizes(uiScale);
+            ImGui::GetStyle() = style;
+        }
+
+        void setScaleChoice(int choice)
+        {
+            scaleChoice = std::clamp(choice, 0, SCALE_PRESET_COUNT - 1);
+            saveSettings();
+        }
+
+        void loadSettings()
+        {
+            std::ifstream in(settingsPath);
+            for (std::string line; std::getline(in, line);) {
+                if (line.rfind("ui_scale=", 0) != 0)
+                    continue;
+                std::string value = line.substr(9);
+                scaleChoice = 0;
+                for (int i = 1; i < SCALE_PRESET_COUNT; ++i)
+                    if (value == formatNumber(SCALE_PRESETS[i]))
+                        scaleChoice = i;
+            }
+        }
+
+        void saveSettings() const
+        {
+            if (settingsPath.empty())
+                return;
+            std::ofstream out(settingsPath);
+            out << "ui_scale=" << (scaleChoice == 0 ? std::string("auto") : formatNumber(SCALE_PRESETS[scaleChoice])) << "\n";
+        }
+
+        std::string scaleLabel(int choice) const
+        {
+            if (choice == 0)
+                return "Auto (" + std::to_string(int(std::lround(autoScale() * 100))) + " %)";
+            return std::to_string(int(std::lround(SCALE_PRESETS[choice] * 100))) + " %";
+        }
 
         // ---------------- Document changes ----------------
 
@@ -434,7 +532,7 @@ namespace {
         void leftPanel(float height)
         {
             ImGui::SetNextWindowPos(ImVec2(0, 0));
-            ImGui::SetNextWindowSize(ImVec2(LEFT_PANEL_WIDTH, height - STATUS_BAR_HEIGHT));
+            ImGui::SetNextWindowSize(ImVec2(leftWidth(), height - statusHeight()));
             ImGui::Begin("Scène", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
             ImGui::TextUnformatted("Fichier (.cfg)");
             ImGui::SetNextItemWidth(-1);
@@ -665,7 +763,7 @@ namespace {
             for (int k = 0; k < kindCount; ++k)
                 if (!l.args.empty() && l.args[0] == kinds[k])
                     current = k;
-            ImGui::SetNextItemWidth(130);
+            ImGui::SetNextItemWidth(px(130));
             if (ImGui::Combo(isTransform ? "##kindT" : "##kindM", &current, kinds, kindCount)) {
                 ensureSnapshot();
                 l.args = defaultPrefixArgs(l.command, kinds[current]);
@@ -676,7 +774,7 @@ namespace {
             }
             ImGui::SameLine();
             ImGui::TextDisabled(isTransform ? "transformation" : "matériau");
-            ImGui::SameLine(ImGui::GetContentRegionAvail().x - 20);
+            ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::GetFrameHeight());
             bool remove = ImGui::SmallButton("x");
             Line numeric = l; // numbers() edits numeric arguments: work on the values after the keyword
             numeric.args.erase(numeric.args.begin());
@@ -790,7 +888,7 @@ namespace {
                 ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Objet d'un fichier importé : modifiez l'include ou ce fichier.");
             ImGui::Separator();
             ImGui::BeginDisabled(readOnly);
-            ImGui::PushItemWidth(-130);
+            ImGui::PushItemWidth(-px(130));
             headFields(*node);
             node = selectedNode(); // headFields may rebuild: re-resolve
             if (node && node->kind != NodeKind::Setting && node->kind != NodeKind::Light) {
@@ -926,8 +1024,8 @@ namespace {
 
         void rightPanel(float width, float height)
         {
-            ImGui::SetNextWindowPos(ImVec2(width - RIGHT_PANEL_WIDTH, 0));
-            ImGui::SetNextWindowSize(ImVec2(RIGHT_PANEL_WIDTH, height - STATUS_BAR_HEIGHT));
+            ImGui::SetNextWindowPos(ImVec2(width - rightWidth(), 0));
+            ImGui::SetNextWindowSize(ImVec2(rightWidth(), height - statusHeight()));
             ImGui::Begin("Propriétés", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse
                 | ImGuiWindowFlags_NoTitleBar);
             if (ImGui::BeginTabBar("tabs")) {
@@ -945,14 +1043,34 @@ namespace {
             ImGui::End();
         }
 
+        float statusHeight() const
+        {
+            return ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f;
+        }
+
         void statusBar(float width, float height)
         {
-            ImGui::SetNextWindowPos(ImVec2(0, height - STATUS_BAR_HEIGHT));
-            ImGui::SetNextWindowSize(ImVec2(width, STATUS_BAR_HEIGHT));
+            ImGui::SetNextWindowPos(ImVec2(0, height - statusHeight()));
+            ImGui::SetNextWindowSize(ImVec2(width, statusHeight()));
             ImGui::Begin("status", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+            float comboWidth = px(150);
+            float right = width - comboWidth - ImGui::CalcTextSize("Interface").x - px(60);
+            ImGui::AlignTextToFramePadding();
             ImGui::Text("GPU : %s (%s)  |  %zu objets, %zu triangles  |  image : %.1f ms%s%s", gpuName.c_str(),
                 dedicatedGpu ? "dédié" : "intégré, mode économe", view.items.size(), view.triangleCount, lastFrameMs,
                 dirty ? "  |  modifié (Ctrl+S)" : "", validation.empty() ? "" : "  |  scène invalide");
+            ImGui::SameLine(std::max(ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + px(20), right));
+            ImGui::TextUnformatted("Interface");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(comboWidth);
+            if (ImGui::BeginCombo("##uiscale", scaleLabel(scaleChoice).c_str())) {
+                for (int i = 0; i < SCALE_PRESET_COUNT; ++i)
+                    if (ImGui::Selectable(scaleLabel(i).c_str(), i == scaleChoice))
+                        setScaleChoice(i);
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Taille de l'interface (Ctrl + / Ctrl - / Ctrl 0). F1 : masquer l'interface.");
             ImGui::End();
         }
 
@@ -1219,6 +1337,13 @@ namespace {
         {
             gizmo.active = gizmo.hover;
             gizmo.startDoc = doc;
+            // The drag is measured against the frame at the start: the live pivot moves with the
+            // object, and measuring against it made the object jump back every other frame.
+            for (int i = 0; i < 3; ++i) {
+                gizmo.startPivot[i] = gizmo.pivot[i];
+                for (int k = 0; k < 3; ++k)
+                    gizmo.startAxes[i][k] = gizmo.axes[i][k];
+            }
             gizmo.path = *selected;
             if (gizmo.canRotateScale) {
                 std::string why;
@@ -1228,18 +1353,18 @@ namespace {
             camera.basis(eye, r, u, f);
             if (gizmo.mode == Gizmo::Move) {
                 if (gizmo.active == 3)
-                    planeHit(gizmo.pivot, f, m, gizmo.startPoint);
+                    planeHit(gizmo.startPivot, f, m, gizmo.startPoint);
                 else
-                    gizmo.startParam = closestOnAxis(gizmo.pivot, gizmo.axes[gizmo.active], m);
+                    gizmo.startParam = closestOnAxis(gizmo.startPivot, gizmo.startAxes[gizmo.active], m);
             } else if (gizmo.mode == Gizmo::Rotate) {
-                planeHit(gizmo.pivot, gizmo.axes[gizmo.active], m, gizmo.startPoint);
+                planeHit(gizmo.startPivot, gizmo.startAxes[gizmo.active], m, gizmo.startPoint);
             } else {
                 if (gizmo.active == 3) {
                     ImVec2 c;
-                    toScreen(gizmo.pivot, c);
+                    toScreen(gizmo.startPivot, c);
                     gizmo.startMouseDistance = std::max(4.0f, std::sqrt((m.x - c.x) * (m.x - c.x) + (m.y - c.y) * (m.y - c.y)));
                 } else {
-                    gizmo.startParam = closestOnAxis(gizmo.pivot, gizmo.axes[gizmo.active], m);
+                    gizmo.startParam = closestOnAxis(gizmo.startPivot, gizmo.startAxes[gizmo.active], m);
                 }
             }
         }
@@ -1255,30 +1380,30 @@ namespace {
                 Vector3D delta;
                 if (a == 3) {
                     double p[3];
-                    if (!planeHit(gizmo.pivot, f, m, p))
+                    if (!planeHit(gizmo.startPivot, f, m, p))
                         return;
                     delta = Vector3D(p[0] - gizmo.startPoint[0], p[1] - gizmo.startPoint[1], p[2] - gizmo.startPoint[2]);
                 } else {
-                    double s = closestOnAxis(gizmo.pivot, gizmo.axes[a], m) - gizmo.startParam;
+                    double s = closestOnAxis(gizmo.startPivot, gizmo.startAxes[a], m) - gizmo.startParam;
                     if (snap)
                         s = std::round(s * 10.0) / 10.0;
-                    delta = Vector3D(gizmo.axes[a][0] * s, gizmo.axes[a][1] * s, gizmo.axes[a][2] * s);
+                    delta = Vector3D(gizmo.startAxes[a][0] * s, gizmo.startAxes[a][1] * s, gizmo.startAxes[a][2] * s);
                 }
                 translateNode(doc, gizmo.path, delta);
             } else if (gizmo.mode == Gizmo::Rotate) {
                 double p[3];
-                if (!planeHit(gizmo.pivot, gizmo.axes[a], m, p))
+                if (!planeHit(gizmo.startPivot, gizmo.startAxes[a], m, p))
                     return;
                 double v0[3], v1[3];
                 for (int k = 0; k < 3; ++k) {
-                    v0[k] = gizmo.startPoint[k] - gizmo.pivot[k];
-                    v1[k] = p[k] - gizmo.pivot[k];
+                    v0[k] = gizmo.startPoint[k] - gizmo.startPivot[k];
+                    v1[k] = p[k] - gizmo.startPivot[k];
                 }
                 double c[3] = {v0[1] * v1[2] - v0[2] * v1[1], v0[2] * v1[0] - v0[0] * v1[2], v0[0] * v1[1] - v0[1] * v1[0]};
-                double angle = std::atan2(dot3(gizmo.axes[a], c), dot3(v0, v1));
+                double angle = std::atan2(dot3(gizmo.startAxes[a], c), dot3(v0, v1));
                 if (snap)
                     angle = std::round(angle / (PI / 12)) * (PI / 12);
-                Matrix4 world = axisRotation(Vector3D(gizmo.axes[a][0], gizmo.axes[a][1], gizmo.axes[a][2]), angle);
+                Matrix4 world = axisRotation(Vector3D(gizmo.startAxes[a][0], gizmo.startAxes[a][1], gizmo.startAxes[a][2]), angle);
                 // World rotation expressed in the parent's space (parent = rotation x uniform scale)
                 Matrix4 parent = linearOnly(parentMatrix(doc, gizmo.path));
                 Matrix4 local = parent.inverseAffine() * world * parent;
@@ -1288,14 +1413,14 @@ namespace {
                 Vector3D s = gizmo.startScale;
                 if (a == 3) {
                     ImVec2 c;
-                    toScreen(gizmo.pivot, c);
+                    toScreen(gizmo.startPivot, c);
                     double factor = std::sqrt((m.x - c.x) * (m.x - c.x) + (m.y - c.y) * (m.y - c.y)) / gizmo.startMouseDistance;
                     if (snap)
                         factor = std::max(0.1, std::round(factor * 10.0) / 10.0);
                     factor = std::max(0.01, factor);
                     s = s * factor;
                 } else {
-                    double current = closestOnAxis(gizmo.pivot, gizmo.axes[a], m);
+                    double current = closestOnAxis(gizmo.startPivot, gizmo.startAxes[a], m);
                     double factor = std::abs(gizmo.startParam) > 1e-6 ? current / gizmo.startParam : 1.0;
                     if (snap)
                         factor = std::round(factor * 10.0) / 10.0;
@@ -1330,14 +1455,24 @@ namespace {
 
         void viewportToolbar()
         {
-            ImGui::SetNextWindowPos(ImVec2(vx + 8, vy + 8));
+            ImGui::SetNextWindowPos(ImVec2(vx + px(8), vy + px(8)));
+            // Never wider than the 3D view, whatever the interface scale
+            ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(std::max(px(100), vw - px(16)), vh));
             ImGui::SetNextWindowBgAlpha(0.6f);
             ImGui::Begin("toolbar", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize
                 | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+            float maxRight = vx + vw - px(16);
+            // Puts the next widget on the same line only if it still fits in the view.
+            auto sameLineIfFits = [&](const char *label, bool checkbox) {
+                float w = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2
+                    + (checkbox ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x : 0.0f);
+                if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + w <= maxRight)
+                    ImGui::SameLine();
+            };
             const char *names[3] = {"Déplacer (W)", "Tourner (E)", "Échelle (R)"};
             for (int i = 0; i < 3; ++i) {
                 if (i)
-                    ImGui::SameLine();
+                    sameLineIfFits(names[i], false);
                 bool on = gizmo.mode == i;
                 if (on)
                     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]);
@@ -1346,12 +1481,17 @@ namespace {
                 if (on)
                     ImGui::PopStyleColor();
             }
-            ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
+            sameLineIfFits("Rendu raytracé", true);
             ImGui::Checkbox("Rendu raytracé", &showRender);
-            ImGui::TextDisabled("Clic : sélectionner   Glisser : orbiter   Clic droit : déplacer   Molette : zoom   "
-                "F : cadrer   C : caméra du fichier   Ctrl : pas fixe");
+            sameLineIfFits("Masquer (F1)", false);
+            if (ImGui::Button("Masquer (F1)"))
+                uiHidden = true;
+            sameLineIfFits("(?)", false);
+            ImGui::TextDisabled("(?)");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Clic : sélectionner\nGlisser : orbiter\nClic droit ou Maj + glisser : déplacer la vue\n"
+                    "Molette : zoom\nF : cadrer la sélection\nC : caméra du fichier\nW / E / R : déplacer / tourner / échelle\n"
+                    "Ctrl pendant un glissement : pas fixe\nF1 : masquer l'interface\nCtrl + / Ctrl - / Ctrl 0 : taille de l'interface");
             if (camera.exactScene)
                 ImGui::TextColored(ImVec4(1, 0.85f, 0.5f, 1), "Vue : caméra du fichier");
             ImGui::End();
@@ -1428,6 +1568,14 @@ namespace {
                     redo();
                 if (ImGui::IsKeyPressed(ImGuiKey_Escape))
                     selected.reset();
+                if (ImGui::IsKeyPressed(ImGuiKey_F1))
+                    uiHidden = !uiHidden;
+                if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd)))
+                    setScaleChoice(scaleChoice == 0 ? std::min(SCALE_PRESET_COUNT - 1, 2) : scaleChoice + 1);
+                if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract)))
+                    setScaleChoice(std::max(1, scaleChoice == 0 ? 1 : scaleChoice - 1));
+                if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_0) || ImGui::IsKeyPressed(ImGuiKey_Keypad0)))
+                    setScaleChoice(0);
             }
         }
 
@@ -1448,20 +1596,33 @@ namespace {
         {
             auto start = std::chrono::steady_clock::now();
             updateRenderTexture();
+            applyUiScale();
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
             ImGuiIO &io = ImGui::GetIO();
             float w = io.DisplaySize.x, h = io.DisplaySize.y;
-            vx = LEFT_PANEL_WIDTH;
-            vy = 0;
-            vw = std::max(1.0f, w - LEFT_PANEL_WIDTH - RIGHT_PANEL_WIDTH);
-            vh = std::max(1.0f, h - STATUS_BAR_HEIGHT);
+            if (uiHidden) {
+                vx = 0;
+                vy = 0;
+                vw = std::max(1.0f, w);
+                vh = std::max(1.0f, h);
+            } else {
+                vx = leftWidth();
+                vy = 0;
+                vw = std::max(1.0f, w - leftWidth() - rightWidth());
+                vh = std::max(1.0f, h - statusHeight());
+            }
             updateGizmoFrame();
-            leftPanel(h);
-            rightPanel(w, h);
-            statusBar(w, h);
-            viewportToolbar();
+            if (!uiHidden) {
+                leftPanel(h);
+                rightPanel(w, h);
+                statusBar(w, h);
+                viewportToolbar();
+            } else {
+                ImGui::GetForegroundDrawList()->AddText(ImVec2(px(10), h - ImGui::GetFontSize() - px(8)),
+                    IM_COL32(255, 255, 255, 110), "F1 : afficher l'interface");
+            }
             confirmPopup();
             handleViewportInput();
             updateGizmoFrame();
@@ -1532,15 +1693,17 @@ namespace {
         return 0;
     }
 
-    void loadFont()
+    void loadFont(float size)
     {
         ImGuiIO &io = ImGui::GetIO();
         const char *candidates[] = {"C:/Windows/Fonts/segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"};
         for (const char *path : candidates)
-            if (std::filesystem::exists(path) && io.Fonts->AddFontFromFileTTF(path, 17.0f, nullptr,
+            if (std::filesystem::exists(path) && io.Fonts->AddFontFromFileTTF(path, size, nullptr,
                     io.Fonts->GetGlyphRangesDefault())) // Latin-1: accented French letters
                 return;
-        io.Fonts->AddFontDefault();
+        ImFontConfig config;
+        config.SizePixels = size;
+        io.Fonts->AddFontDefault(&config);
     }
 }
 
@@ -1549,6 +1712,8 @@ int main(int argc, char **argv)
     std::string scenePath, screenshotPath, selectArg, gizmoArg;
     bool screenshotUi = false, hidden = false, renderTab = false, renderNow = false, showRender = false;
     int benchDrag = 0;
+    float uiScaleArg = 0.0f;
+    bool hideUi = false, simulateDrag = false;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--screenshot" && i + 1 < argc)
@@ -1569,6 +1734,12 @@ int main(int argc, char **argv)
             showRender = true;
         else if (a == "--bench-drag" && i + 1 < argc)
             benchDrag = std::atoi(argv[++i]);
+        else if (a == "--ui-scale" && i + 1 < argc)
+            uiScaleArg = float(std::atof(argv[++i]));
+        else if (a == "--hide-ui")
+            hideUi = true;
+        else if (a == "--simulate-drag")
+            simulateDrag = true;
         else if (a == "-h" || a == "--help") {
             std::cout << "USAGE: raytracer_editor [scene.cfg]\n";
             return 0;
@@ -1612,7 +1783,15 @@ int main(int argc, char **argv)
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr; // no imgui.ini written next to the scenes
     ImGui::StyleColorsDark();
-    loadFont();
+    app.settingsPath = (std::filesystem::absolute(argv[0]).parent_path() / "editor_settings.ini").string();
+    app.loadSettings();
+    if (uiScaleArg > 0) {
+        for (int i = 1; i < SCALE_PRESET_COUNT; ++i)
+            if (std::abs(SCALE_PRESETS[i] - uiScaleArg) < 1e-3f)
+                app.scaleChoice = i;
+    }
+    app.uiHidden = hideUi;
+    loadFont(BASE_FONT_SIZE);
     ImGui_ImplGlfw_InitForOpenGL(app.window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
     if (!app.viewport.init(error)) {
@@ -1673,7 +1852,32 @@ int main(int argc, char **argv)
     app.showRender = showRender;
 
     int code = 0;
-    if (benchDrag > 0 && app.selected) {
+    if (simulateDrag && app.selected) {
+        int fw, fh;
+        glfwGetFramebufferSize(app.window, &fw, &fh);
+        app.frame(fw, fh);
+        app.frame(fw, fh);
+        app.gizmo.mode = Gizmo::Move;
+        app.updateGizmoFrame();
+        ImVec2 c, e;
+        double end[3];
+        for (int k = 0; k < 3; ++k)
+            end[k] = app.gizmo.pivot[k] + app.gizmo.axes[0][k] * app.gizmo.length;
+        app.toScreen(app.gizmo.pivot, c);
+        app.toScreen(end, e);
+        ImVec2 m0((c.x + e.x) / 2, (c.y + e.y) / 2);
+        app.gizmo.hover = 0;
+        app.beginGizmoDrag(m0);
+        for (int step = 1; step <= 2; ++step) {
+            ImVec2 m(m0.x + (e.x - c.x) * 0.5f * step, m0.y + (e.y - c.y) * 0.5f * step);
+            for (int repeat = 0; repeat < 3; ++repeat) {
+                app.updateGizmoDrag(m, false);
+                app.updateGizmoFrame(); // what a real frame does between two drag updates
+                std::cout << "mouse step " << step << ", frame " << repeat << ": pivot x = " << app.gizmo.pivot[0] << "\n";
+            }
+        }
+        app.endGizmoDrag();
+    } else if (benchDrag > 0 && app.selected) {
         // Debug: cost of one gizmo / slider frame (edit + rebuild + upload + render), in ms.
         int w = 1280, h = 720;
         GLuint fbo = 0, color = 0, depth = 0;

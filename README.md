@@ -167,6 +167,7 @@ editor/bin/raytracer_editor scenes/epic.cfg   # ou glisser un .cfg sur la fenêt
 - **Rendu** (onglet) : raytracing progressif sur le CPU (aperçu en basse résolution puis image finale), avec la caméra du fichier ou la vue actuelle, un nombre de threads réglable (4 par défaut), pause quand la fenêtre n'est pas active, affichage dans la vue, export en PPM. Avec la caméra du fichier à 100 % de résolution, l'image finale est identique, octet par octet, à celle de `./raytracer`.
 - **Fichiers** : le `.cfg` est lu et réécrit à l'identique ; seules les lignes modifiées changent, et les commentaires sont conservés. Une confirmation est demandée avant de perdre des modifications.
 - **Économie d'énergie** : la fenêtre ne redessine que lorsque quelque chose change, avec la synchronisation verticale activée ; au repos elle ne consomme quasiment rien. Le GPU est détecté au démarrage ; sur un GPU intégré, le viewport reste en mode économe.
+- **Interface** : taille réglable (Auto, 100 à 300 %) dans la barre d'état ou avec `Ctrl +` / `Ctrl -` / `Ctrl 0`, mémorisée dans `editor/bin/editor_settings.ini`. `F1` masque toute l'interface pour ne garder que la vue.
 - **Contrôles de la vue** : glisser pour orbiter, clic droit / molette (ou `Maj` + glisser) pour déplacer, molette pour zoomer, `F` pour cadrer la sélection, `C` pour revenir à la caméra du fichier, `F5` pour lancer le rendu, `Ctrl+S` pour enregistrer.
 
 ## 🔧 Commandes Make
