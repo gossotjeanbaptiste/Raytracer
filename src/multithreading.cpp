@@ -1,13 +1,57 @@
 #include "utility/multithreading.hpp"
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <thread>
 
 using namespace RayTracer;
 
+// Colour at a position given in pixel units (x from the left, y from the bottom).
+static Math::Vector3D sampleAt(const Scene &scene, const Camera &camera,
+    const RenderSettings &settings, double x, double y)
+{
+    return scene.traceRay(camera.ray(x / settings.width, y / settings.height));
+}
+
+static double maxChannelDifference(const Math::Vector3D &a, const Math::Vector3D &b)
+{
+    return std::max({std::abs(a.x - b.x), std::abs(a.y - b.y), std::abs(a.z - b.z)});
+}
+
+// Adaptive supersampling: the square is subdivided only where its corner and centre
+// colours differ too much (edges, small details), uniform areas cost 1 extra sample.
+static Math::Vector3D adaptiveSquare(const Scene &scene, const Camera &camera,
+    const RenderSettings &settings, double x, double y, double size, int depth,
+    const Math::Vector3D &c00, const Math::Vector3D &c10, const Math::Vector3D &c01, const Math::Vector3D &c11)
+{
+    double half = size / 2.0;
+    Math::Vector3D center = sampleAt(scene, camera, settings, x + half, y + half);
+    double diff = std::max({maxChannelDifference(c00, center), maxChannelDifference(c10, center),
+        maxChannelDifference(c01, center), maxChannelDifference(c11, center)});
+    if (depth <= 0 || diff < settings.adaptiveThreshold)
+        return (c00 + c10 + c01 + c11) * 0.125 + center * 0.5;
+
+    Math::Vector3D bottom = sampleAt(scene, camera, settings, x + half, y);
+    Math::Vector3D top = sampleAt(scene, camera, settings, x + half, y + size);
+    Math::Vector3D left = sampleAt(scene, camera, settings, x, y + half);
+    Math::Vector3D right = sampleAt(scene, camera, settings, x + size, y + half);
+    Math::Vector3D sum = adaptiveSquare(scene, camera, settings, x, y, half, depth - 1, c00, bottom, left, center)
+        + adaptiveSquare(scene, camera, settings, x + half, y, half, depth - 1, bottom, c10, center, right)
+        + adaptiveSquare(scene, camera, settings, x, y + half, half, depth - 1, left, center, c01, top)
+        + adaptiveSquare(scene, camera, settings, x + half, y + half, half, depth - 1, center, right, top, c11);
+    return sum * 0.25;
+}
+
 static Math::Vector3D renderPixel(const Scene &scene, const Camera &camera,
     const RenderSettings &settings, int column, int row)
 {
+    if (settings.adaptive) {
+        double x = column;
+        double y = settings.height - 1 - row;
+        return adaptiveSquare(scene, camera, settings, x, y, 1.0, settings.adaptiveDepth,
+            sampleAt(scene, camera, settings, x, y), sampleAt(scene, camera, settings, x + 1, y),
+            sampleAt(scene, camera, settings, x, y + 1), sampleAt(scene, camera, settings, x + 1, y + 1));
+    }
     const int n = settings.samplesPerAxis;
     Math::Vector3D sum(0, 0, 0);
     // Image rows go top to bottom, camera v goes bottom to top.
@@ -24,7 +68,7 @@ static Math::Vector3D renderPixel(const Scene &scene, const Camera &camera,
 }
 
 static void workerThread(const Scene &scene, const Camera &camera,
-    const RenderSettings &settings, std::atomic<std::size_t> &nextTask,
+    const RenderSettings &settings, int firstRow, std::atomic<std::size_t> &nextTask,
     std::vector<Math::Vector3D> &pixels)
 {
     const std::size_t total = pixels.size();
@@ -35,31 +79,40 @@ static void workerThread(const Scene &scene, const Camera &camera,
         if (task >= total)
             break;
         int column = static_cast<int>(task % width);
-        int row = static_cast<int>(task / width);
+        int row = firstRow + static_cast<int>(task / width);
         pixels[task] = renderPixel(scene, camera, settings, column, row);
     }
 }
 
-std::vector<Math::Vector3D> RayTracer::renderMultithreaded(const Scene &scene,
-    const Camera &camera, const RenderSettings &settings)
+unsigned int RayTracer::localThreadCount()
 {
-    const std::size_t total = static_cast<std::size_t>(settings.width)
-        * static_cast<std::size_t>(settings.height);
-    std::vector<Math::Vector3D> pixels(total);
-    std::atomic<std::size_t> nextTask(0);
-
     // Keep one core free so the machine stays responsive.
     // hardware_concurrency() may return 0 when the value is unknown.
     unsigned int hardware = std::thread::hardware_concurrency();
-    std::size_t workerCount = hardware > 1 ? hardware - 1 : 1;
-    workerCount = std::min(workerCount, std::max<std::size_t>(total, 1));
+    return hardware > 1 ? hardware - 1 : 1;
+}
+
+std::vector<Math::Vector3D> RayTracer::renderRows(const Scene &scene, const Camera &camera,
+    const RenderSettings &settings, int firstRow, int rowCount, unsigned int threadCount)
+{
+    const std::size_t total = static_cast<std::size_t>(settings.width)
+        * static_cast<std::size_t>(std::max(rowCount, 0));
+    std::vector<Math::Vector3D> pixels(total);
+    std::atomic<std::size_t> nextTask(0);
+    std::size_t workerCount = std::min<std::size_t>(std::max(threadCount, 1u), std::max<std::size_t>(total, 1));
 
     std::vector<std::thread> workers;
     workers.reserve(workerCount);
     for (std::size_t i = 0; i < workerCount; ++i)
         workers.emplace_back(workerThread, std::cref(scene), std::cref(camera),
-            std::cref(settings), std::ref(nextTask), std::ref(pixels));
+            std::cref(settings), firstRow, std::ref(nextTask), std::ref(pixels));
     for (std::thread &worker : workers)
         worker.join();
     return pixels;
+}
+
+std::vector<Math::Vector3D> RayTracer::renderMultithreaded(const Scene &scene,
+    const Camera &camera, const RenderSettings &settings)
+{
+    return renderRows(scene, camera, settings, 0, settings.height, localThreadCount());
 }
