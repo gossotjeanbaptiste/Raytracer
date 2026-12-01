@@ -7,7 +7,7 @@ AmbientLight::AmbientLight(double intens, const Math::Vector3D &col)
 {
 }
 
-Math::Vector3D AmbientLight::illuminate(const HitRecord &, const Scene &) const
+LightContribution AmbientLight::illuminate(const HitRecord &, const Scene &, const Math::Vector3D &) const
 {
-    return color * intensity;
+    return LightContribution(color * intensity, Math::Vector3D(0, 0, 0));
 }

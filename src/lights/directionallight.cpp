@@ -1,6 +1,5 @@
 #include "lights/directionallight.hpp"
 #include "utility/scene.hpp"
-#include <algorithm>
 #include <limits>
 
 using namespace RayTracer;
@@ -11,13 +10,13 @@ DirectionalLight::DirectionalLight(const Math::Vector3D &dir, const Math::Vector
     direction = direction / direction.length();
 }
 
-Math::Vector3D DirectionalLight::illuminate(const HitRecord &hit, const Scene &scene) const
+LightContribution DirectionalLight::illuminate(const HitRecord &hit, const Scene &scene,
+    const Math::Vector3D &toViewer) const
 {
     Math::Vector3D toLight = direction * -1.0;
-    double diffuse = hit.normal.dot(toLight);
-    if (diffuse <= 0.0)
-        return Math::Vector3D(0, 0, 0);
+    if (hit.normal.dot(toLight) <= 0.0)
+        return LightContribution();
     Ray shadowRay(hit.point + hit.normal * Scene::SHADOW_EPSILON, toLight);
     double visibility = scene.transmittance(shadowRay, std::numeric_limits<double>::infinity());
-    return color * (intensity * diffuse * visibility);
+    return phongShading(hit, toLight, toViewer, color * intensity, visibility);
 }

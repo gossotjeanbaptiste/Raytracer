@@ -8,17 +8,17 @@ PointLight::PointLight(const Math::Point3D &pos, const Math::Vector3D &col, doub
 {
 }
 
-Math::Vector3D PointLight::illuminate(const HitRecord &hit, const Scene &scene) const
+LightContribution PointLight::illuminate(const HitRecord &hit, const Scene &scene,
+    const Math::Vector3D &toViewer) const
 {
     Math::Vector3D toLight = position - hit.point;
     double distance = toLight.length();
     if (distance < 1e-9)
-        return color * intensity;
+        return LightContribution(color * intensity, Math::Vector3D(0, 0, 0));
     toLight /= distance;
-    double diffuse = hit.normal.dot(toLight);
-    if (diffuse <= 0.0)
-        return Math::Vector3D(0, 0, 0);
+    if (hit.normal.dot(toLight) <= 0.0)
+        return LightContribution();
     Ray shadowRay(hit.point + hit.normal * Scene::SHADOW_EPSILON, toLight);
     double visibility = scene.transmittance(shadowRay, distance);
-    return color * (intensity * diffuse * visibility);
+    return phongShading(hit, toLight, toViewer, color * intensity, visibility);
 }

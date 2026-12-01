@@ -40,7 +40,8 @@ double AmbientOcclusion::calculateOcclusion(const HitRecord &hit, const Scene &s
     return 1.0 - static_cast<double>(occluded) / samples;
 }
 
-Math::Vector3D AmbientOcclusion::illuminate(const HitRecord &hit, const Scene &scene) const
+LightContribution AmbientOcclusion::illuminate(const HitRecord &hit, const Scene &scene,
+    const Math::Vector3D &) const
 {
-    return color * (intensity * calculateOcclusion(hit, scene));
+    return LightContribution(color * (intensity * calculateOcclusion(hit, scene)), Math::Vector3D(0, 0, 0));
 }
