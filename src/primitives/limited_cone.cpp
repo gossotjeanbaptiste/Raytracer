@@ -3,16 +3,7 @@
 
 using namespace RayTracer;
 
-double LimitedCone::solveConeQuadratic(double a, double b, double c)
-{
-    double discriminant = b * b - 4.0 * a * c;
-    if (discriminant < 0.0 || std::abs(a) < 1e-6) return -1.0;
-    
-    double t1 = (-b - std::sqrt(discriminant)) / (2.0 * a);
-    double t2 = (-b + std::sqrt(discriminant)) / (2.0 * a);
-    double t = (t1 > 0.001) ? t1 : t2;
-    return t > 0.001 ? t : -1.0;
-}
+static constexpr double HIT_EPSILON = 1e-4;
 
 LimitedCone::LimitedCone(const Math::Point3D &a, double h, double br,
             const Math::Vector3D &ax, const Math::Vector3D &col)
@@ -28,39 +19,78 @@ LimitedCone::LimitedCone(const Math::Point3D &a, double h, double br,
     axis = axis * (1.0 / axis.length());
 }
 
+// Kept for API compatibility: returns the nearest positive root, or -1.
+double LimitedCone::solveConeQuadratic(double a, double b, double c)
+{
+    double discriminant = b * b - 4.0 * a * c;
+    if (discriminant < 0.0 || std::abs(a) < 1e-12)
+        return -1.0;
+    double sq = std::sqrt(discriminant);
+    double t1 = (-b - sq) / (2.0 * a);
+    double t2 = (-b + sq) / (2.0 * a);
+    if (t1 > t2)
+        std::swap(t1, t2);
+    if (t1 > HIT_EPSILON)
+        return t1;
+    return t2 > HIT_EPSILON ? t2 : -1.0;
+}
+
+// Apex at `apex`, opening along `axis` for `height`, closed by a base disk of radius `baseRadius`.
 HitRecord LimitedCone::hit(const Ray &ray) const
 {
     HitRecord record;
     record.hit = false;
 
+    Math::Vector3D dir = ray.direction / ray.direction.length();
     Math::Vector3D oc = ray.origin - apex;
-    Math::Vector3D rayDir = ray.direction * (1.0 / ray.direction.length());
 
-    double cosTheta = height / std::sqrt(baseRadius * baseRadius + height * height);
-    double cosThetaSq = cosTheta * cosTheta;
-
+    double cosSq = (height * height) / (baseRadius * baseRadius + height * height);
     double dotOA = oc.dot(axis);
-    double dotDA = rayDir.dot(axis);
+    double dotDA = dir.dot(axis);
 
-    double a = dotDA * dotDA - cosThetaSq;
-    double b = 2.0 * (dotOA * dotDA - cosThetaSq * oc.dot(rayDir));
-    double c = dotOA * dotOA - cosThetaSq * oc.dot(oc);
+    double bestT = -1.0;
+    Math::Vector3D bestNormal;
 
-    double t = solveConeQuadratic(a, b, c);
-    if (t < 0.0) return record;
+    // Side surface: test both roots (the nearer one may be on the other nappe or beyond the base).
+    double a = dotDA * dotDA - cosSq;
+    double b = 2.0 * (dotOA * dotDA - cosSq * oc.dot(dir));
+    double c = dotOA * dotOA - cosSq * oc.dot(oc);
+    double discriminant = b * b - 4.0 * a * c;
+    if (std::abs(a) > 1e-12 && discriminant >= 0.0) {
+        double sq = std::sqrt(discriminant);
+        double roots[2] = {(-b - sq) / (2.0 * a), (-b + sq) / (2.0 * a)};
+        for (double t : roots) {
+            if (t <= HIT_EPSILON || (bestT > 0.0 && t >= bestT))
+                continue;
+            Math::Vector3D local = oc + dir * t;
+            double m = local.dot(axis);
+            if (m < 0.0 || m > height)
+                continue;
+            bestT = t;
+            // Outward normal of a cone: d * cos^2 - axis * m
+            bestNormal = local * cosSq - axis * m;
+        }
+    }
 
-    Math::Vector3D toApex = ray.origin + rayDir * t - apex;
-    double distOnAxis = toApex.dot(axis);
-    
-    if (distOnAxis < 0.0 || distOnAxis > height) return record;
+    // Base cap
+    if (std::abs(dotDA) > 1e-12) {
+        double t = (height - dotOA) / dotDA;
+        if (t > HIT_EPSILON && (bestT < 0.0 || t < bestT)) {
+            Math::Vector3D radial = oc + dir * t - axis * height;
+            if (radial.dot(radial) <= baseRadius * baseRadius) {
+                bestT = t;
+                bestNormal = axis;
+            }
+        }
+    }
 
+    if (bestT < 0.0)
+        return record;
     record.hit = true;
-    record.t = t;
-    record.point = ray.origin + rayDir * t;
-    
-    Math::Vector3D normalVec = axis * distOnAxis - toApex * cosThetaSq;
-    record.normal = normalVec.length() < 1e-6 ? axis : normalVec * (1.0 / normalVec.length());
+    record.t = bestT;
+    record.point = ray.origin + dir * bestT;
+    double len = bestNormal.length();
+    record.normal = len < 1e-12 ? axis : bestNormal / len;
     record.color = color;
-
     return record;
 }

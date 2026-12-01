@@ -65,7 +65,7 @@ HitRecord Triangle::hit(const Ray &ray) const
     if (v < 0.0 || u + v > 1.0) return record;
     
     double t = f * edge2.dot(q);
-    if (t > EPSILON) {
+    if (t > 1e-4) {
         record.hit = true;
         record.t = t;
         record.point = ray.origin + ray.direction * t;

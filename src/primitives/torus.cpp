@@ -1,95 +1,19 @@
-#include "../../include/primitives/torus.hpp"
+#include "primitives/torus.hpp"
 #include <cmath>
 #include <algorithm>
 
 using namespace RayTracer;
 
-// =========================================================================
-// OUTILS MATHÉMATIQUES INTERNES
-// =========================================================================
+// The torus lies in the local XY plane (its axis of symmetry is Z), centred on `center`.
+//
+// Implicit surface: f(p) = (|p|^2 + R^2 - r^2)^2 - 4 R^2 (x^2 + y^2) = 0
+//
+// Instead of a closed-form quartic solver (numerically fragile, it produced holes
+// and needed hacks), we march along the ray inside the bounding sphere, detect a
+// sign change of f and refine the root with bisection. This is robust and fast
+// enough because the bounding sphere rejects almost every ray immediately.
 
-static int solveTorusCubic(double c2, double c1, double c0, double roots[3]) {
-    double p = c1 - (c2 * c2) / 3.0;
-    double q = (2.0 * c2 * c2 * c2) / 27.0 - (c2 * c1) / 3.0 + c0;
-    double disc = (q * q) / 4.0 + (p * p * p) / 27.0;
-
-    if (disc > 0) {
-        double u = std::cbrt(-q / 2.0 + std::sqrt(disc));
-        double v = std::cbrt(-q / 2.0 - std::sqrt(disc));
-        roots[0] = u + v - c2 / 3.0;
-        return 1;
-    } else if (disc == 0) {
-        double u = std::cbrt(-q / 2.0);
-        roots[0] = 2.0 * u - c2 / 3.0;
-        roots[1] = -u - c2 / 3.0;
-        return 2;
-    } else {
-        double r = std::sqrt(-(p * p * p) / 27.0);
-        double phi = std::acos(-q / (2.0 * r));
-        roots[0] = 2.0 * std::pow(r, 1.0 / 3.0) * std::cos(phi / 3.0) - c2 / 3.0;
-        roots[1] = 2.0 * std::pow(r, 1.0 / 3.0) * std::cos((phi + 2.0 * M_PI) / 3.0) - c2 / 3.0;
-        roots[2] = 2.0 * std::pow(r, 1.0 / 3.0) * std::cos((phi + 4.0 * M_PI) / 3.0) - c2 / 3.0;
-        return 3;
-    }
-}
-
-static int solveTorusQuartic(double c3, double c2, double c1, double c0, double roots[4]) {
-    double A = c3;
-    double B = c2;
-    double C = c1;
-    double D = c0;
-
-    double A2 = A * A;
-    double p = B - 0.375 * A2;
-    double q = C - 0.5 * A * B + 0.125 * A * A2;
-    double r = D - 0.25 * A * C + 0.0625 * A2 * B - 0.01171875 * A2 * A2;
-
-    int numRoots = 0;
-
-    if (std::abs(q) < 1e-9) {
-        double disc = p * p - 4.0 * r;
-        if (disc >= 0) {
-            double sqrtDisc = std::sqrt(disc);
-            double z1 = (-p + sqrtDisc) / 2.0;
-            double z2 = (-p - sqrtDisc) / 2.0;
-
-            if (z1 >= 0) {
-                roots[numRoots++] = std::sqrt(z1) - A / 4.0;
-                roots[numRoots++] = -std::sqrt(z1) - A / 4.0;
-            }
-            if (z2 >= 0) {
-                roots[numRoots++] = std::sqrt(z2) - A / 4.0;
-                roots[numRoots++] = -std::sqrt(z2) - A / 4.0;
-            }
-        }
-    } else {
-        double cbRoots[3];
-        solveTorusCubic(-2.0 * p, p * p - 4.0 * r, q * q, cbRoots);
-        double z = cbRoots[0];
-
-        if (z > 0) {
-            double g = std::sqrt(z);
-            double h = 0.5 * (p + z - q / g);
-            double k = 0.5 * (p + z + q / g);
-
-            double disc1 = g * g - 4.0 * h;
-            if (disc1 >= 0) {
-                roots[numRoots++] = (-g + std::sqrt(disc1)) / 2.0 - A / 4.0;
-                roots[numRoots++] = (-g - std::sqrt(disc1)) / 2.0 - A / 4.0;
-            }
-            double disc2 = g * g - 4.0 * k;
-            if (disc2 >= 0) {
-                roots[numRoots++] = (g + std::sqrt(disc2)) / 2.0 - A / 4.0;
-                roots[numRoots++] = (g - std::sqrt(disc2)) / 2.0 - A / 4.0;
-            }
-        }
-    }
-    return numRoots;
-}
-
-// =========================================================================
-// CONSTRUCTEURS
-// =========================================================================
+static constexpr double HIT_EPSILON = 1e-4;
 
 Torus::Torus(const Math::Point3D &centerValue, double majorR, double minorR, const Math::Vector3D &col)
     : center(centerValue), majorRadius(majorR), minorRadius(minorR), color(col.x, col.y, col.z, 1.0)
@@ -101,9 +25,11 @@ Torus::Torus(const Math::Point3D &centerValue, double majorR, double minorR, con
 {
 }
 
-// =========================================================================
-// INTERSECTION
-// =========================================================================
+static double torusFunction(const Math::Vector3D &p, double R2, double r2)
+{
+    double k = p.dot(p) + R2 - r2;
+    return k * k - 4.0 * R2 * (p.x * p.x + p.y * p.y);
+}
 
 HitRecord Torus::hit(const Ray &ray) const
 {
@@ -111,70 +37,76 @@ HitRecord Torus::hit(const Ray &ray) const
     record.hit = false;
     record.t = -1.0;
 
-    // Transformation du rayon dans l'espace local du tore
-    Math::Vector3D o(ray.origin.x - center.x, ray.origin.y - center.y, ray.origin.z - center.z);
-    
     double dirLen = ray.direction.length();
-    Math::Vector3D rayDir = (dirLen < 1e-6) ? ray.direction : ray.direction * (1.0 / dirLen);
+    if (dirLen < 1e-12)
+        return record;
+    Math::Vector3D dir = ray.direction / dirLen;
+    Math::Vector3D o = ray.origin - center;
 
+    // 1. Bounding sphere of radius R + r
+    double boundRadius = majorRadius + minorRadius;
+    double b = o.dot(dir);
+    double c = o.dot(o) - boundRadius * boundRadius;
+    double disc = b * b - c;
+    if (disc < 0.0)
+        return record;
+    double sq = std::sqrt(disc);
+    double tStart = std::max(-b - sq, HIT_EPSILON);
+    double tEnd = -b + sq;
+    if (tEnd <= tStart)
+        return record;
+
+    // 2. March with a step much smaller than the tube thickness
     double R2 = majorRadius * majorRadius;
     double r2 = minorRadius * minorRadius;
+    double step = minorRadius * 0.25;
+    int steps = std::clamp(static_cast<int>(std::ceil((tEnd - tStart) / step)), 8, 2000);
+    step = (tEnd - tStart) / steps;
 
-    double od_dot = o.x * rayDir.x + o.y * rayDir.y + o.z * rayDir.z;
-    double o_dot  = o.x * o.x + o.y * o.y + o.z * o.z;
-
-    double G = 4.0 * R2 * (rayDir.x * rayDir.x + rayDir.y * rayDir.y);
-    double H = 8.0 * R2 * (o.x * rayDir.x + o.y * rayDir.y);
-    double I = 4.0 * R2 * (o.x * o.x + o.y * o.y);
-    double J = o_dot - (R2 + r2);
-
-    // Coefficients pour l'équation quartique
-    double c3 = 4.0 * od_dot;
-    double c2 = 2.0 * J + 4.0 * od_dot * od_dot + G;
-    double c1 = 4.0 * J * od_dot + H;
-    double c0 = J * J - I;
-
-    double roots[4];
-    int numRoots = solveTorusQuartic(c3, c2, c1, c0, roots);
-
-    if (numRoots == 0) return record;
-
-    double t = -1.0;
-    for (int i = 0; i < numRoots; ++i) {
-        if (roots[i] > 0.001) {
-            
-            Math::Point3D pTest = ray.origin + rayDir * roots[i];
-            Math::Point3D pLoc(pTest.x - center.x, pTest.y - center.y, pTest.z - center.z);
-            
-            double distFromAxis = std::sqrt(pLoc.x * pLoc.x + pLoc.y * pLoc.y);
-            
-            if (distFromAxis >= (majorRadius - minorRadius * 0.95)) {
-                if (t < 0.0 || roots[i] < t) {
-                    t = roots[i];
+    double prevT = tStart;
+    double prevF = torusFunction(o + dir * prevT, R2, r2);
+    double hitT = -1.0;
+    for (int i = 1; i <= steps; ++i) {
+        double t = tStart + step * i;
+        double f = torusFunction(o + dir * t, R2, r2);
+        if ((prevF > 0.0) != (f > 0.0)) {
+            // 3. Bisection refinement
+            double lo = prevT;
+            double hi = t;
+            double flo = prevF;
+            for (int k = 0; k < 40; ++k) {
+                double mid = 0.5 * (lo + hi);
+                double fmid = torusFunction(o + dir * mid, R2, r2);
+                if ((fmid > 0.0) == (flo > 0.0)) {
+                    lo = mid;
+                    flo = fmid;
+                } else {
+                    hi = mid;
                 }
             }
+            hitT = 0.5 * (lo + hi);
+            break;
         }
+        prevT = t;
+        prevF = f;
     }
+    if (hitT < 0.0)
+        return record;
 
-    if (t < 0.0) return record;
+    // 4. Normal = gradient of f
+    Math::Vector3D p = o + dir * hitT;
+    double k = p.dot(p) + R2 - r2;
+    Math::Vector3D gradient(
+        4.0 * k * p.x - 8.0 * R2 * p.x,
+        4.0 * k * p.y - 8.0 * R2 * p.y,
+        4.0 * k * p.z
+    );
+    double gLen = gradient.length();
 
     record.hit = true;
-    record.t = t;
-    record.point = ray.origin + rayDir * t;
-
-    Math::Point3D pLocal(record.point.x - center.x, record.point.y - center.y, record.point.z - center.z);
-    double projectionPlaneXY = std::sqrt(pLocal.x * pLocal.x + pLocal.y * pLocal.y);
-    
-    if (projectionPlaneXY < 1e-6) {
-        record.normal = Math::Vector3D(0, 0, pLocal.z > 0 ? 1 : -1);
-    } else {
-        double paramK = 1.0 - majorRadius / projectionPlaneXY;
-        Math::Vector3D normalVec(pLocal.x * paramK, pLocal.y * paramK, pLocal.z);
-        
-        double len = normalVec.length();
-        record.normal = len < 1e-6 ? Math::Vector3D(0, 0, 1) : normalVec * (1.0 / len);
-    }
-
+    record.t = hitT;
+    record.point = ray.origin + dir * hitT;
+    record.normal = gLen < 1e-12 ? Math::Vector3D(0, 0, 1) : gradient / gLen;
     record.color = color;
     return record;
 }

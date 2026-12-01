@@ -3,61 +3,93 @@
 
 using namespace RayTracer;
 
-double LimitedCylinder::solveCylinderQuadratic(double a, double b, double c)
-{
-    double discriminant = b * b - 4.0 * a * c;
-    if (discriminant < 0.0 || a < 1e-6) return -1.0;
-    
-    double t1 = (-b - std::sqrt(discriminant)) / (2.0 * a);
-    double t2 = (-b + std::sqrt(discriminant)) / (2.0 * a);
-    double t = (t1 > 0.001) ? t1 : t2;
-    return t > 0.001 ? t : -1.0;
-}
+static constexpr double HIT_EPSILON = 1e-4;
 
-LimitedCylinder::LimitedCylinder(const Math::Point3D &c, double r, double h, 
+LimitedCylinder::LimitedCylinder(const Math::Point3D &c, double r, double h,
                     const Math::Vector3D &ax, const Math::Vector3D &col)
     : center(c), radius(r), height(h), axis(ax), color(col.x, col.y, col.z, 1.0)
 {
     axis = axis * (1.0 / axis.length());
 }
 
-LimitedCylinder::LimitedCylinder(const Math::Point3D &c, double r, double h, 
+LimitedCylinder::LimitedCylinder(const Math::Point3D &c, double r, double h,
                     const Math::Vector3D &ax, const Math::Vector4D &col)
     : center(c), radius(r), height(h), axis(ax), color(col)
 {
     axis = axis * (1.0 / axis.length());
 }
 
+// Kept for API compatibility: returns the nearest positive root, or -1.
+double LimitedCylinder::solveCylinderQuadratic(double a, double b, double c)
+{
+    double discriminant = b * b - 4.0 * a * c;
+    if (discriminant < 0.0 || a < 1e-12)
+        return -1.0;
+    double sq = std::sqrt(discriminant);
+    double t1 = (-b - sq) / (2.0 * a);
+    double t2 = (-b + sq) / (2.0 * a);
+    if (t1 > HIT_EPSILON)
+        return t1;
+    return t2 > HIT_EPSILON ? t2 : -1.0;
+}
+
+// The cylinder starts at `center` and extends `height` along `axis`, closed by two caps.
 HitRecord LimitedCylinder::hit(const Ray &ray) const
 {
     HitRecord record;
     record.hit = false;
 
+    Math::Vector3D dir = ray.direction / ray.direction.length();
     Math::Vector3D oc = ray.origin - center;
-    Math::Vector3D rayDir = ray.direction * (1.0 / ray.direction.length());
+    Math::Vector3D dirPerp = dir - axis * axis.dot(dir);
+    Math::Vector3D ocPerp = oc - axis * axis.dot(oc);
 
-    Math::Vector3D w = axis * axis.dot(rayDir);
-    Math::Vector3D rayPerpendicular = rayDir - w;
-    Math::Vector3D ocPerpendicular = oc - axis * axis.dot(oc);
+    double bestT = -1.0;
+    Math::Vector3D bestNormal;
 
-    double a = rayPerpendicular.dot(rayPerpendicular);
-    double b = 2.0 * ocPerpendicular.dot(rayPerpendicular);
-    double c = ocPerpendicular.dot(ocPerpendicular) - (radius * radius);
+    // Side surface: test both roots, the nearer one may lie outside the height range.
+    double a = dirPerp.dot(dirPerp);
+    double b = 2.0 * ocPerp.dot(dirPerp);
+    double c = ocPerp.dot(ocPerp) - radius * radius;
+    double discriminant = b * b - 4.0 * a * c;
+    if (a > 1e-12 && discriminant >= 0.0) {
+        double sq = std::sqrt(discriminant);
+        double roots[2] = {(-b - sq) / (2.0 * a), (-b + sq) / (2.0 * a)};
+        for (double t : roots) {
+            if (t <= HIT_EPSILON || (bestT > 0.0 && t >= bestT))
+                continue;
+            Math::Vector3D local = oc + dir * t;
+            double h = local.dot(axis);
+            if (h < 0.0 || h > height)
+                continue;
+            bestT = t;
+            bestNormal = local - axis * h;
+        }
+    }
 
-    double t = solveCylinderQuadratic(a, b, c);
-    if (t < 0.0) return record;
+    // Caps
+    double denom = dir.dot(axis);
+    if (std::abs(denom) > 1e-12) {
+        double capHeights[2] = {0.0, height};
+        for (double capH : capHeights) {
+            double t = (capH - oc.dot(axis)) / denom;
+            if (t <= HIT_EPSILON || (bestT > 0.0 && t >= bestT))
+                continue;
+            Math::Vector3D local = oc + dir * t;
+            Math::Vector3D radial = local - axis * capH;
+            if (radial.dot(radial) > radius * radius)
+                continue;
+            bestT = t;
+            bestNormal = capH == 0.0 ? axis * -1.0 : axis;
+        }
+    }
 
-    Math::Point3D intersection = ray.origin + rayDir * t;
-    double heightOnAxis = (intersection - center).dot(axis);
-    
-    if (heightOnAxis < 0.0 || heightOnAxis > height) return record;
-
+    if (bestT < 0.0)
+        return record;
     record.hit = true;
-    record.t = t;
-    record.point = intersection;
-    Math::Vector3D normalVec = (intersection - center) - axis * heightOnAxis;
-    record.normal = normalVec * (1.0 / normalVec.length());
+    record.t = bestT;
+    record.point = ray.origin + dir * bestT;
+    record.normal = bestNormal / bestNormal.length();
     record.color = color;
-
     return record;
 }

@@ -53,7 +53,8 @@ HitRecord Cone::hit(const Ray &ray) const
     record.point = ray.origin + rayDir * t;
     
     Math::Vector3D toApex = record.point - apex;
-    Math::Vector3D normalVec = axis * toApex.dot(axis) - toApex * cosThetaSq;
+    // Outward normal of a cone: d * cos^2 - axis * (d . axis)
+    Math::Vector3D normalVec = toApex * cosThetaSq - axis * toApex.dot(axis);
     record.normal = normalVec.length() < 1e-6 ? axis : normalVec * (1.0 / normalVec.length());
     record.color = color;
 
