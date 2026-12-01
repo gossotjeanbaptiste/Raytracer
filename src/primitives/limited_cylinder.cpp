@@ -87,9 +87,18 @@ HitRecord LimitedCylinder::hit(const Ray &ray) const
     if (bestT < 0.0)
         return record;
     record.hit = true;
-    record.t = bestT;
+    record.t = bestT / ray.direction.length();
     record.point = ray.origin + dir * bestT;
     record.normal = bestNormal / bestNormal.length();
     record.color = color;
     return record;
+}
+
+bool LimitedCylinder::boundingBox(AABB &box) const
+{
+    Math::Vector3D r(radius, radius, radius);
+    Math::Point3D top = center + axis * height;
+    box = AABB(center - r, center + r);
+    box.expand(AABB(top - r, top + r));
+    return true;
 }

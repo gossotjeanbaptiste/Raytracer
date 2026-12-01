@@ -87,10 +87,19 @@ HitRecord LimitedCone::hit(const Ray &ray) const
     if (bestT < 0.0)
         return record;
     record.hit = true;
-    record.t = bestT;
+    record.t = bestT / ray.direction.length();
     record.point = ray.origin + dir * bestT;
     double len = bestNormal.length();
     record.normal = len < 1e-12 ? axis : bestNormal / len;
     record.color = color;
     return record;
+}
+
+bool LimitedCone::boundingBox(AABB &box) const
+{
+    Math::Vector3D r(baseRadius, baseRadius, baseRadius);
+    Math::Point3D base = apex + axis * height;
+    box = AABB(apex, base - r);
+    box.expand(base + r);
+    return true;
 }

@@ -20,6 +20,7 @@ namespace RayTracer {
             Sphere(const Math::Point3D &centerValue, double radiusValue, const Math::Vector4D &col);
 
             HitRecord hit(const Ray &ray) const override;
+            bool boundingBox(AABB &box) const override;
 
             // Pour compatibilité
             bool hits(const Ray &ray) const;

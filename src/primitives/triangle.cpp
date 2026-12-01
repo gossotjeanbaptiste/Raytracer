@@ -75,3 +75,10 @@ HitRecord Triangle::hit(const Ray &ray) const
     
     return record;
 }
+
+bool Triangle::boundingBox(AABB &box) const
+{
+    box = AABB(p0, p1);
+    box.expand(p2);
+    return true;
+}
