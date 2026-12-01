@@ -52,7 +52,8 @@ find_package(Threads REQUIRED)
 target_link_libraries(raytracer_core PUBLIC Threads::Threads)
 
 # ---------- Editor ----------
-add_library(editor_document STATIC src/document.cpp src/sceneview.cpp)
+add_library(editor_document STATIC src/document.cpp src/editing.cpp src/sceneview.cpp src/orbitcamera.cpp
+    src/renderjob.cpp)
 target_include_directories(editor_document PUBLIC include)
 target_link_libraries(editor_document PUBLIC raytracer_core)
 
@@ -62,7 +63,10 @@ target_link_libraries(raytracer_editor PRIVATE editor_document imgui)
 add_executable(editor_roundtrip tests/roundtrip.cpp)
 target_link_libraries(editor_roundtrip PRIVATE editor_document)
 
-foreach(target raytracer_core editor_document raytracer_editor editor_roundtrip imgui)
+add_executable(editor_tests tests/editor_tests.cpp)
+target_link_libraries(editor_tests PRIVATE editor_document)
+
+foreach(target raytracer_core editor_document raytracer_editor editor_roundtrip editor_tests imgui)
     if(MSVC)
         # M_PI in the math headers, no min/max macros from windows.h, UTF-8 sources and strings
         target_compile_definitions(${target} PRIVATE _USE_MATH_DEFINES NOMINMAX _CRT_SECURE_NO_WARNINGS)

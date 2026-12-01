@@ -63,6 +63,15 @@ typedef std::ptrdiff_t GLsizeiptr;
 #define GL_DEPTH_COMPONENT24 0x81A6
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_PACK_ALIGNMENT 0x0D05
+#define GL_UNPACK_ALIGNMENT 0x0CF5
+#define GL_TEXTURE0 0x84C0
+#define GL_TEXTURE1 0x84C1
+#define GL_TEXTURE_WRAP_S 0x2802
+#define GL_TEXTURE_WRAP_T 0x2803
+#define GL_REPEAT 0x2901
+#define GL_CLAMP_TO_EDGE 0x812F
+#define GL_NEAREST 0x2600
+#define GL_LINEAR_MIPMAP_LINEAR 0x2703
 
 // X(return type, name, parameters)
 #define EDITOR_GL_FUNCTIONS(X) \
@@ -121,7 +130,11 @@ typedef std::ptrdiff_t GLsizeiptr;
     X(void, glTexImage2D, (GLenum t, GLint lvl, GLint ifmt, GLsizei w, GLsizei h, GLint b, GLenum fmt, GLenum type, const void *d)) \
     X(void, glTexParameteri, (GLenum t, GLenum p, GLint v)) \
     X(void, glReadPixels, (GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, void *d)) \
-    X(void, glPixelStorei, (GLenum p, GLint v))
+    X(void, glPixelStorei, (GLenum p, GLint v)) \
+    X(void, glActiveTexture, (GLenum unit)) \
+    X(void, glUniform1iv, (GLint loc, GLsizei n, const GLint *v)) \
+    X(void, glUniformMatrix3fv, (GLint loc, GLsizei n, GLboolean transpose, const GLfloat *v)) \
+    X(void, glGenerateMipmap, (GLenum target))
 
 namespace Editor::GL {
     #define EDITOR_GL_DECLARE(ret, name, params) typedef ret(EDITOR_GLAPI *PFN_##name) params; extern PFN_##name name;
