@@ -1,41 +1,38 @@
 #include "primitives/transform.hpp"
+#include <cmath>
 
 using namespace RayTracer;
-
-static Math::Vector3D rotateForward(const Math::Vector3D &v, const Math::Vector3D &r)
-{
-    return v.rotateX(r.x).rotateY(r.y).rotateZ(r.z);
-}
-
-static Math::Vector3D rotateBackward(const Math::Vector3D &v, const Math::Vector3D &r)
-{
-    return v.rotateZ(-r.z).rotateY(-r.y).rotateX(-r.x);
-}
-
-static Math::Vector3D divideBy(const Math::Vector3D &v, const Math::Vector3D &s)
-{
-    return Math::Vector3D(
-        s.x != 0.0 ? v.x / s.x : v.x,
-        s.y != 0.0 ? v.y / s.y : v.y,
-        s.z != 0.0 ? v.z / s.z : v.z
-    );
-}
 
 Transform &Transform::translate(const Math::Vector3D &t)
 {
     translation += t;
+    identity = false;
     return *this;
 }
 
-Transform &Transform::rotate(const Math::Vector3D &r)
+Transform &Transform::rotate(const Math::Vector3D &degrees)
 {
-    rotation += r;
-    return *this;
+    return applyMatrix(Math::Matrix4::rotation(degrees));
 }
 
 Transform &Transform::setScale(const Math::Vector3D &s)
 {
-    scale *= s;
+    return applyMatrix(Math::Matrix4::scaling(s));
+}
+
+Transform &Transform::shear(double xy, double xz, double yx, double yz, double zx, double zy)
+{
+    return applyMatrix(Math::Matrix4::shear(xy, xz, yx, yz, zx, zy));
+}
+
+Transform &Transform::applyMatrix(const Math::Matrix4 &matrix)
+{
+    Math::Matrix4 lin = matrix;
+    Math::Vector3D t(lin.m[0][3], lin.m[1][3], lin.m[2][3]);
+    lin.m[0][3] = lin.m[1][3] = lin.m[2][3] = 0.0;
+    linear = lin * linear;
+    translation += t;
+    identity = false;
     return *this;
 }
 
@@ -45,59 +42,53 @@ Transform &Transform::setPivot(const Math::Point3D &p)
     return *this;
 }
 
-bool Transform::hasTransform() const
+bool Transform::isInvertible() const
 {
-    return translation.length() > 1e-9 || rotation.length() > 1e-9
-        || scale.x != 1.0 || scale.y != 1.0 || scale.z != 1.0;
+    return std::abs(linear.determinant3()) > 1e-12;
 }
 
-Math::Point3D Transform::apply(const Math::Point3D &point) const
+Math::Matrix4 Transform::matrix() const
 {
-    Math::Vector3D v = point - pivot;
-    v = rotateForward(v * scale, rotation);
-    return pivot + v + translation;
-}
-
-Math::Vector3D Transform::applyToNormal(const Math::Vector3D &normal) const
-{
-    // Normals transform with the inverse-transpose: (R * S)^-T = R * S^-1
-    Math::Vector3D n = rotateForward(divideBy(normal, scale), rotation);
-    double len = n.length();
-    return len > 0.0 ? n / len : n;
-}
-
-Math::Point3D Transform::inverse(const Math::Point3D &point) const
-{
-    Math::Vector3D v = point - pivot - translation;
-    v = divideBy(rotateBackward(v, rotation), scale);
-    return pivot + v;
-}
-
-Math::Vector3D Transform::inverseDirection(const Math::Vector3D &dir) const
-{
-    return divideBy(rotateBackward(dir, rotation), scale);
+    Math::Vector3D p(pivot.x, pivot.y, pivot.z);
+    return Math::Matrix4::translation(p + translation) * linear * Math::Matrix4::translation(p * -1.0);
 }
 
 TransformedPrimitive::TransformedPrimitive(std::shared_ptr<IPrimitive> prim, const Transform &t)
-    : primitive(std::move(prim)), transform(t)
+    : primitive(std::move(prim)), toWorld(t.matrix())
 {
+    toLocal = toWorld.inverseAffine();
+    normalMatrix = toLocal.transposed();
 }
 
 HitRecord TransformedPrimitive::hit(const Ray &ray) const
 {
-    Ray localRay(transform.inverse(ray.origin), transform.inverseDirection(ray.direction));
+    Ray localRay(toLocal.transformPoint(ray.origin), toLocal.transformVector(ray.direction));
     HitRecord record = primitive->hit(localRay);
     if (!record.hit)
         return record;
 
-    // Back to world space. The local `t` is not comparable with other objects
-    // (the local direction is scaled and some primitives renormalise it),
-    // so recompute it from the world-space hit point.
-    record.point = transform.apply(record.point);
-    record.normal = transform.applyToNormal(record.normal);
-    Math::Vector3D offset = record.point - ray.origin;
-    record.t = offset.dot(ray.direction) / ray.direction.dot(ray.direction);
-    if (record.t <= 1e-6)
-        record.hit = false;
+    // Back to world space. Because the local ray is origin' + t * direction' with
+    // direction' = L^-1 * direction, the parameter t is the same in both spaces.
+    record.point = toWorld.transformPoint(record.point);
+    Math::Vector3D n = normalMatrix.transformVector(record.normal);
+    double len = n.length();
+    record.normal = len > 0.0 ? n / len : n;
     return record;
+}
+
+bool TransformedPrimitive::boundingBox(AABB &box) const
+{
+    AABB local;
+    if (!primitive->boundingBox(local))
+        return false;
+    box = AABB();
+    for (int i = 0; i < 8; ++i) {
+        Math::Point3D corner(
+            (i & 1) ? local.max.x : local.min.x,
+            (i & 2) ? local.max.y : local.min.y,
+            (i & 4) ? local.max.z : local.min.z
+        );
+        box.expand(toWorld.transformPoint(corner));
+    }
+    return true;
 }
