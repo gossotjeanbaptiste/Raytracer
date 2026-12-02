@@ -39,7 +39,15 @@ namespace RayTracer {
             min = Math::Point3D(std::min(min.x, p.x), std::min(min.y, p.y), std::min(min.z, p.z));
             max = Math::Point3D(std::max(max.x, p.x), std::max(max.y, p.y), std::max(max.z, p.z));
         }
-        void expand(const AABB &o) { expand(o.min); expand(o.max); }
+        bool empty() const { return min.x > max.x; }
+        // An empty box (nothing added yet) leaves this one unchanged
+        void expand(const AABB &o)
+        {
+            if (o.empty())
+                return;
+            expand(o.min);
+            expand(o.max);
+        }
 
         Math::Point3D center() const
         {

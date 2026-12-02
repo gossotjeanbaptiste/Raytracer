@@ -2,6 +2,7 @@
 #include "materials/image.hpp"
 #include "primitives/animation.hpp"
 #include "primitives/mandelbulb.hpp"
+#include "primitives/wireframe.hpp"
 #include "utility/factory.hpp"
 #include "utility/objloader.hpp"
 #include <algorithm>
@@ -19,6 +20,8 @@ using Math::Vector3D;
 
 namespace {
     const double PI = 3.14159265358979323846;
+    // Colour bands of a wireframe with waves in the viewport (one draw item each)
+    const int WAVE_BANDS = 16;
 
     Vector3D cross(const Vector3D &a, const Vector3D &b)
     {
@@ -55,6 +58,7 @@ namespace {
         float specular = 0.0f;
         float shininess = 32.0f;
         float reflection = 0.0f;
+        bool emissive = false;
         DrawItem::Texture texture = DrawItem::None;
         float colorB[3] = {0, 0, 0};
         float textureScale = 1.0f;
@@ -158,6 +162,23 @@ namespace {
         });
     }
 
+    // Thin tube between two points (wireframe preview): no caps, `sides` faces
+    void wireTube(MeshWriter &m, const Point3D &a, const Point3D &b, double r, int sides)
+    {
+        Vector3D axis = b - a;
+        if (axis.length() < 1e-12)
+            return;
+        Vector3D u, v;
+        basis(normalized(axis), u, v);
+        for (int k = 0; k < sides; ++k) {
+            double a0 = 2 * PI * k / sides, a1 = 2 * PI * (k + 1) / sides;
+            Vector3D n0 = u * std::cos(a0) + v * std::sin(a0), n1 = u * std::cos(a1) + v * std::sin(a1);
+            Point3D p0 = a + n0 * r, p1 = a + n1 * r, q0 = p0 + axis, q1 = p1 + axis;
+            m.triangle(p0, n0, p1, n1, q1, n1);
+            m.triangle(p0, n0, q1, n1, q0, n0);
+        }
+    }
+
     void coneNappe(MeshWriter &m, const Point3D &apex, const Vector3D &axis, double height, double baseRadius,
         double s0, double s1)
     {
@@ -179,7 +200,7 @@ namespace {
     bool hasMorph(const Node &n)
     {
         for (const Line &l : n.prefix)
-            if (l.command == "animate" && !l.args.empty() && l.args[0] == "morph")
+            if (l.command == "animate" && !l.args.empty() && (l.args[0] == "morph" || l.args[0] == "flow"))
                 return true;
         return false;
     }
@@ -286,6 +307,8 @@ namespace {
                         m.shininess = float(v[1]);
                     } else if (type == "reflection" && lineNumbers(l, v, 1) && v.size() == 1) {
                         m.reflection = float(v[0]);
+                    } else if (type == "emissive") {
+                        m.emissive = true;
                     } else if ((type == "chessboard" || type == "perlin") && lineNumbers(l, v, 1) && v.size() == 7) {
                         m.texture = type == "chessboard" ? DrawItem::Chessboard : DrawItem::Perlin;
                         for (int c = 0; c < 3; ++c) {
@@ -332,6 +355,7 @@ namespace {
                 item.specular = mat.specular;
                 item.shininess = mat.shininess;
                 item.reflection = mat.reflection;
+                item.emissive = mat.emissive;
                 item.texture = mat.texture;
                 for (int c = 0; c < 3; ++c)
                     item.colorB[c] = mat.colorB[c];
@@ -384,7 +408,7 @@ namespace {
                         nodes(n.children, path, toWorld, material(n, inherited, toWorld), true);
                         return;
                     case NodeKind::Obj:
-                        if (!onlyMorphing)
+                        if (!onlyMorphing || hasMorph(n))
                             obj(n, path, toWorld, inherited);
                         return;
                     case NodeKind::Primitive:
@@ -454,6 +478,11 @@ namespace {
                     return;
                 Point3D position(v[0], v[1], v[2]);
                 double scale = v[3];
+                RayTracer::WireframeStyle style;
+                if (wireStyle(n, v, style)) {
+                    wireframe(n, path, toWorld, inherited, v, style);
+                    return;
+                }
                 // Cached once per file (at the origin, scale 1): moving or scaling the object
                 // does not reload it. Placement = position + vertex * scale, as in loadOBJ.
                 std::string file = resolve(n, n.head.args[0]);
@@ -478,6 +507,86 @@ namespace {
                     m.flatTriangle(place(tri[0]), place(tri[1]), place(tri[2]));
                 finishItem(item, v, 4, mat);
                 addItem(std::move(item));
+            }
+
+            // "material: wireframe" / "wave" and "animate: flow" of an obj node, read like the
+            // raytracer does (units of the file, flow at `time`). False if it is not a wireframe.
+            bool wireStyle(const Node &n, const std::vector<double> &v, RayTracer::WireframeStyle &style)
+            {
+                bool wire = false;
+                for (const Line &l : n.prefix) {
+                    std::vector<double> w;
+                    const std::string kind = l.args.empty() ? "" : l.args[0];
+                    if (l.command == "material" && kind == "wireframe" && lineNumbers(l, w, 1) && !w.empty() && w[0] > 0.0) {
+                        wire = true;
+                        style.radius = w[0];
+                        style.ringStep = w.size() > 1 ? std::max(1, int(w[1])) : 1;
+                    } else if (l.command == "material" && kind == "wave" && lineNumbers(l, w, 1) && w.size() == 5) {
+                        style.waveColor = Vector3D(w[0], w[1], w[2]);
+                        style.waves = std::max(1, int(w[3]));
+                        style.waveSharpness = w[4];
+                    } else if (l.command == "animate" && kind == "flow") {
+                        std::vector<RayTracer::Morph> morphs;
+                        RayTracer::Transform unused;
+                        std::string error;
+                        if (RayTracer::Animation::applyLine(l.args, time, unused, morphs, error) && !morphs.empty()) {
+                            style.flowing = true;
+                            style.flow += morphs.back().target;
+                        }
+                    }
+                }
+                style.color = Math::Vector4D(v[4], v[5], v[6], v.size() > 7 ? v[7] : 1.0);
+                return wire;
+            }
+
+            // Wires as thin tubes. One item per colour band (the waves), always the same number of
+            // items so that the bands re-meshed during the playback replace the right ones.
+            void wireframe(const Node &n, const NodePath &path, const Matrix4 &toWorld, const MaterialView &inherited,
+                const std::vector<double> &v, const RayTracer::WireframeStyle &style)
+            {
+                std::string file = resolve(n, n.head.args[0]);
+                used.insert("objmesh|" + file);
+                auto it = cache.objMeshes.find(file);
+                RayTracer::WireCage cage;
+                try {
+                    if (it == cache.objMeshes.end())
+                        it = cache.objMeshes.emplace(file, RayTracer::loadOBJMesh(file, Point3D(0, 0, 0), 1.0)).first;
+                    cage = RayTracer::wireframeCage(it->second, style);
+                } catch (const std::exception &e) {
+                    view.warnings.push_back(e.what());
+                    return;
+                }
+                const int bands = style.waves > 0 ? WAVE_BANDS : 1;
+                const int sides = preview ? 4 : 6;
+                Point3D position(v[0], v[1], v[2]);
+                double scale = v[3];
+                auto place = [&](const Point3D &p) {
+                    return Point3D(position.x + p.x * scale, position.y + p.y * scale, position.z + p.z * scale);
+                };
+                MaterialView mat = material(n, inherited, toWorld);
+                std::vector<DrawItem> items(static_cast<std::size_t>(bands));
+                std::vector<MeshWriter> writers;
+                writers.reserve(items.size());
+                for (DrawItem &item : items) {
+                    item.path = path;
+                    writers.emplace_back(item, toWorld, mat, mat.hasOwn);
+                }
+                for (const RayTracer::WireCage::Wire &w : cage.wires) {
+                    int band = std::min(bands - 1, int(w.wave * bands));
+                    wireTube(writers[static_cast<std::size_t>(band)], place(w.a), place(w.b), style.radius * scale, sides);
+                }
+                for (int b = 0; b < bands; ++b) {
+                    DrawItem &item = items[static_cast<std::size_t>(b)];
+                    item.part = b;
+                    finishItem(item, v, 4, mat);
+                    // Colour at the middle of the band, between the object colour and the crest
+                    double wave = bands > 1 ? (b + 0.5) / bands : 0.0;
+                    item.color[0] = float((v[4] + (style.waveColor.x - v[4]) * wave) / 255.0);
+                    item.color[1] = float((v[5] + (style.waveColor.y - v[5]) * wave) / 255.0);
+                    item.color[2] = float((v[6] + (style.waveColor.z - v[6]) * wave) / 255.0);
+                    item.morphing = hasMorph(n);
+                    addItem(std::move(item));
+                }
             }
 
             const std::vector<float> &implicitMesh(const Node &n, const std::shared_ptr<RayTracer::IPrimitive> &object)
@@ -641,6 +750,8 @@ SceneView Editor::buildSceneView(const Document &doc, MeshCache &cache, double t
     // Drop meshes no longer used (deleted objects, old fractal parameters): no unbounded growth.
     for (auto it = cache.objFiles.begin(); it != cache.objFiles.end();)
         it = builder.used.count("obj|" + it->first) ? std::next(it) : cache.objFiles.erase(it);
+    for (auto it = cache.objMeshes.begin(); it != cache.objMeshes.end();)
+        it = builder.used.count("objmesh|" + it->first) ? std::next(it) : cache.objMeshes.erase(it);
     for (auto it = cache.implicitMeshes.begin(); it != cache.implicitMeshes.end();)
         it = builder.used.count("implicit|" + it->first) ? std::next(it) : cache.implicitMeshes.erase(it);
     return view;
@@ -712,7 +823,7 @@ AnimationInfo Editor::animationInfo(const Document &doc)
             for (const Line &l : n.prefix)
                 if (l.command == "animate") {
                     info.animated = true;
-                    info.morphs |= !l.args.empty() && l.args[0] == "morph";
+                    info.morphs |= !l.args.empty() && (l.args[0] == "morph" || l.args[0] == "flow");
                 }
             std::vector<double> v;
             if (!included && n.kind == NodeKind::Setting && n.type() == "animation" && lineNumbers(n.head, v)

@@ -21,10 +21,19 @@ namespace RayTracer {
         UVMapping mapping = UVMapping::Planar; // used by image texture and normal map
         double uvScale = 1.0;                  // world units covered by one image repetition
 
+        bool emissive = false;                 // self-lit: the colour is shown as is, lights ignored
+
+        // Read when an .obj is loaded (see primitives/wireframe.hpp), not when shading.
+        double wireRadius = 0.0;               // > 0: the mesh becomes a cage of wires of this radius
+        int wireRingStep = 1;                  // tube meshes: one ring out of N is kept
+        int waves = 0;                         // > 0: waves of waveColor along the tube
+        Math::Vector3D waveColor;
+        double waveSharpness = 1.0;            // narrower crests when larger
+
         bool isEmpty() const
         {
             return reflection == 0.0 && refractionIndex == 0.0 && specular == 0.0
-                && !texture && !normalMap;
+                && !texture && !normalMap && !emissive && wireRadius == 0.0 && waves == 0;
         }
     };
 

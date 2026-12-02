@@ -256,7 +256,7 @@ void Viewport::drawItem(const GpuItem &g, const Pass &pass) const
     glUniform1f(glGetUniformLocation(program, "uSpecular"), item.specular);
     glUniform1f(glGetUniformLocation(program, "uShininess"), item.shininess);
     glUniform1f(glGetUniformLocation(program, "uReflection"), item.reflection);
-    glUniform1i(glGetUniformLocation(program, "uUnlit"), 0);
+    glUniform1i(glGetUniformLocation(program, "uUnlit"), item.emissive ? 1 : 0);
     int tex = item.texture;
     if (tex == DrawItem::Image && !g.image)
         tex = DrawItem::None; // missing file: flat average colour

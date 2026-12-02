@@ -3,6 +3,7 @@
 #include "editor/document.hpp"
 #include "editor/editing.hpp"
 #include "primitives/iprimitive.hpp"
+#include "utility/objloader.hpp"
 #include <array>
 #include <map>
 #include <functional>
@@ -21,12 +22,14 @@ namespace Editor {
 
     struct DrawItem {
         NodePath path;                  // node it comes from (selection, picking)
+        int part = 0;                   // several items per node (wireframe colour bands): index
         std::vector<float> triangles;   // VERTEX_FLOATS per vertex, 3 vertices per triangle
         std::vector<float> lines;       // x y z per vertex, 2 vertices per segment
         float color[4] = {0.8f, 0.8f, 0.8f, 1.0f};
         float specular = 0.0f;
         float shininess = 32.0f;
         float reflection = 0.0f;
+        bool emissive = false;          // "material: emissive": the colour as is, no lighting
         // Textures (same parameters as the raytracer's materials)
         enum Texture { None = 0, Chessboard = 1, Perlin = 2, Image = 3 } texture = None;
         float colorB[3] = {0, 0, 0};
@@ -52,7 +55,7 @@ namespace Editor {
         float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         float modelNormal[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; // inverse transpose of the linear part
         bool moving = false;            // model != identity
-        bool morphing = false;          // "animate: morph": the triangles themselves depend on the time
+        bool morphing = false;          // "animate: morph" / "flow": the triangles themselves depend on the time
         RayTracer::AABB restBounds;
         float restPlanePoint[3] = {0, 0, 0};
         float restPlaneNormal[3] = {0, 1, 0};
@@ -90,9 +93,10 @@ namespace Editor {
     // a slider does not reload a .obj or re-mesh a fractal at every frame.
     struct MeshCache {
         std::map<std::string, std::vector<std::array<Math::Point3D, 3>>> objFiles;
+        std::map<std::string, RayTracer::ObjMesh> objMeshes;       // wireframes: vertices and faces
         std::map<std::string, std::vector<float>> implicitMeshes; // local position + normal (6 floats)
         std::map<std::string, std::array<float, 3>> imageColors;
-        void clear() { objFiles.clear(); implicitMeshes.clear(); imageColors.clear(); }
+        void clear() { objFiles.clear(); objMeshes.clear(); implicitMeshes.clear(); imageColors.clear(); }
     };
 
     // `time`: the "animate:" lines are evaluated at this time (seconds), like the raytracer with
@@ -111,7 +115,7 @@ namespace Editor {
     // Animation settings of a document ("animation: DURATION FPS", defaults otherwise).
     struct AnimationInfo {
         bool animated = false;  // at least one "animate:" line
-        bool morphs = false;    // at least one "animate: morph" line (geometry re-built over time)
+        bool morphs = false;    // at least one "animate: morph" / "flow" line (geometry re-built over time)
         double duration = 4.0;
         double fps = 30.0;
         bool defined = false;   // the scene has an "animation:" line

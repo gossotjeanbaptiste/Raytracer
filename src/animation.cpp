@@ -27,7 +27,7 @@ bool Animation::applyLine(const std::vector<std::string> &args, double time, Tra
 {
     static const char *USAGE = "expected 'animate: rotate RX RY RZ', 'animate: translate X Y Z', "
         "'animate: oscillate X Y Z PERIOD', 'animate: swing RX RY RZ PERIOD', "
-        "'animate: pulse AMPLITUDE PERIOD' or 'animate: morph PARAM VALUE PERIOD'";
+        "'animate: pulse AMPLITUDE PERIOD', 'animate: morph PARAM VALUE PERIOD' or 'animate: flow SPEED'";
     if (args.empty()) {
         error = USAGE;
         return false;
@@ -48,7 +48,8 @@ bool Animation::applyLine(const std::vector<std::string> &args, double time, Tra
         v.push_back(value);
     }
     std::size_t expected = type == "rotate" || type == "translate" ? 3
-        : type == "oscillate" || type == "swing" ? 4 : type == "pulse" || type == "morph" ? 2 : 0;
+        : type == "oscillate" || type == "swing" ? 4 : type == "pulse" || type == "morph" ? 2
+        : type == "flow" ? 1 : 0;
     if (expected == 0) {
         error = "unknown animation '" + type + "' (" + USAGE + ")";
         return false;
@@ -58,7 +59,7 @@ bool Animation::applyLine(const std::vector<std::string> &args, double time, Tra
         return false;
     }
     double period = v.back();
-    if (expected != 3 && period <= 0.0) {
+    if (expected != 3 && type != "flow" && period <= 0.0) {
         error = "the period of 'animate: " + type + "' must be positive (seconds)";
         return false;
     }
@@ -77,6 +78,8 @@ bool Animation::applyLine(const std::vector<std::string> &args, double time, Tra
         }
         double s = 1.0 + v[0] * wave(time, period);
         transform.setScale(Math::Vector3D(s, s, s));
+    } else if (type == "flow") {
+        morphs.push_back(Morph{FLOW_PARAM, v[0] * time, 0.0});
     } else {
         morphs.push_back(Morph{args[1], v[0], period});
     }
@@ -112,6 +115,10 @@ bool Animation::applyMorphs(const std::vector<Morph> &morphs, const std::string 
     std::vector<double> &values, std::string &error)
 {
     for (const Morph &m : morphs) {
+        if (m.param == FLOW_PARAM) {
+            error = "'animate: flow' only applies to an obj with 'material: wireframe'";
+            return false;
+        }
         int index = paramIndex(usage, m.param);
         if (index < 0) {
             error = "'animate: morph': no parameter '" + m.param + "' (expected one of: " + usage + ")";

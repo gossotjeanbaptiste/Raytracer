@@ -12,11 +12,11 @@ Raytracer simule la propagation de la lumière dans une scène 3D en lançant un
 
 - 🧊 **Primitives géométriques** : sphère, plan, cylindre (infini/limité avec caps), cône (infini/limité avec base), disque, triangle, tore, tanglecube, ruban de Möbius, fractale (Mandelbulb), fichiers `.obj`
 - 🔄 **Transformations** : translation, rotation, mise à l'échelle, cisaillement (shear) et matrice de transformation, appliquées à n'importe quelle primitive ou groupe
-- 🎞️ **Animation** : rotation, déplacement, oscillation, balancier, pulsation et déformation (`morph`, ex. la puissance de la Mandelbulb, voir [scenes/mandelbulb_zoom.cfg](scenes/mandelbulb_zoom.cfg) : zoom arrière depuis sa surface pendant que ses bosses apparaissent) en fonction du temps ; rendu d'une image à un instant donné ou de toutes les images d'une vidéo
+- 🎞️ **Animation** : rotation, déplacement, oscillation, balancier, pulsation et déformation (`morph`, ex. la puissance de la Mandelbulb, voir [scenes/mandelbulb_zoom.cfg](scenes/mandelbulb_zoom.cfg) : zoom arrière depuis sa surface pendant que ses bosses apparaissent) en fonction du temps, glissement d'une cage filaire le long de sa courbe (`flow`, voir [scenes/torus_knot_wire.cfg](scenes/torus_knot_wire.cfg) : nœud torique en fil de fer parcouru par des vagues de lumière, en boucle parfaite) ; rendu d'une image à un instant donné ou de toutes les images d'une vidéo
 - 🌳 **Graphe de scène** : groupes imbriqués (`group:` … `end:`) et import d'une scène dans une scène (`include:`)
 - 💡 **Éclairages multiples et colorés** : lumière ambiante, lumières directionnelles, lumières ponctuelles, occlusion ambiante, modèle de Phong (reflets spéculaires)
 - 🌑 **Ombres portées** : pour les lumières directionnelles et ponctuelles (atténuées par les objets transparents)
-- 🪟 **Matériaux** : transparence, réfraction, réflexion, damier et bruit de Perlin procéduraux, texture depuis un fichier, normal mapping
+- 🪟 **Matériaux** : transparence, réfraction, réflexion, damier et bruit de Perlin procéduraux, texture depuis un fichier, normal mapping, auto-éclairé (émissif), fil de fer d'un `.obj` avec vagues de couleur
 - 🎥 **Caméra orientable** : position, champ de vision et rotation
 - ✨ **Antialiasing** : suréchantillonnage N×N ou adaptatif
 - ⚡ **Optimisations** : multithreading (compteur atomique), partitionnement de l'espace (BVH), clustering sur plusieurs machines
@@ -138,12 +138,16 @@ Les scènes sont définies dans `scenes/` avec le format suivant (une instructio
 | `material: chessboard` / `perlin` | `r g b r g b TAILLE` — texture procédurale (damier 3D / marbre) |
 | `material: texture` | `FICHIER.ppm planar\|spherical\|cylindrical ÉCHELLE` |
 | `material: normalmap` | `FICHIER.ppm planar\|spherical\|cylindrical ÉCHELLE FORCE` |
+| `material: emissive` | (sans paramètre) — auto-éclairé : la couleur s'affiche telle quelle, sans tenir compte des lumières |
+| `material: wireframe` | `RAYON [PAS]` — `obj:` seulement : le mesh devient une cage de fils (cylindres + sphères aux sommets) de ce rayon (unités du fichier) ; un tube rangé anneau par anneau (comme `assets/torus_knot.obj`) garde un anneau sur PAS |
+| `material: wave` | `r g b NOMBRE NETTETÉ` — avec `wireframe` sur un tube : la couleur passe de celle de l'objet à `r g b` en NOMBRE vagues le long du tube, crêtes plus fines quand NETTETÉ grandit |
 | `animate: rotate` | `RX RY RZ` — degrés par seconde autour du pivot de l'objet |
 | `animate: translate` | `X Y Z` — unités par seconde |
 | `animate: oscillate` | `X Y Z PÉRIODE` — va-et-vient : décalage (X Y Z) · sin(2π t / PÉRIODE) |
 | `animate: swing` | `RX RY RZ PÉRIODE` — balancier : rotation (RX RY RZ) · sin(2π t / PÉRIODE) |
 | `animate: pulse` | `AMPLITUDE PÉRIODE` — échelle 1 + AMPLITUDE · sin(2π t / PÉRIODE), \|AMPLITUDE\| < 1 |
 | `animate: morph` | `PARAMÈTRE VALEUR PÉRIODE` — un paramètre de la primitive (nom de sa syntaxe : `power`, `radius`, `r`...) va jusqu'à VALEUR et revient, une fois par PÉRIODE (primitives seulement) |
+| `animate: flow` | `VITESSE` — `obj:` avec `wireframe` sur un tube : la cage et ses vagues glissent le long du tube, en degrés par seconde (360 = tout le tube) ; boucle parfaite quand la distance parcourue est un nombre entier de vagues |
 | `animation:` | `DURÉE FPS` — durée de la boucle (secondes) et images par seconde de `--animate` et de l'éditeur (défaut : 4 s, 30 fps) |
 | `group:` … `end:` | `[x y z]` — groupe (imbricable) ; le point optionnel est le pivot des rotations / scales |
 | `include:` | `FICHIER.cfg` — importe primitives et lumières d'une autre scène (sa caméra est ignorée) |

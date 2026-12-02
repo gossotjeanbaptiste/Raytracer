@@ -32,15 +32,14 @@ static std::size_t parseVertexRef(const std::string &token, std::size_t vertexCo
     return static_cast<std::size_t>(resolved);
 }
 
-std::vector<std::array<Math::Point3D, 3>> RayTracer::loadOBJTriangles(const std::string &path,
-    const Math::Point3D &position, double scale)
+ObjMesh RayTracer::loadOBJMesh(const std::string &path, const Math::Point3D &position, double scale)
 {
     std::ifstream file(path);
     if (!file.is_open())
         throw std::runtime_error("could not open OBJ file '" + path + "'");
 
-    std::vector<Math::Point3D> vertices;
-    std::vector<std::array<Math::Point3D, 3>> triangles;
+    ObjMesh mesh;
+    std::vector<Math::Point3D> &vertices = mesh.vertices;
     std::string line;
     int lineNum = 0;
     while (std::getline(file, line)) {
@@ -63,17 +62,30 @@ std::vector<std::array<Math::Point3D, 3>> RayTracer::loadOBJTriangles(const std:
                 face.push_back(parseVertexRef(tok, vertices.size(), path, lineNum));
             if (face.size() < 3)
                 throw objError(path, lineNum, "a face needs at least 3 vertices");
-            for (std::size_t i = 1; i + 1 < face.size(); ++i) {
-                const Math::Point3D &a = vertices[face[0]];
-                const Math::Point3D &b = vertices[face[i]];
-                const Math::Point3D &c = vertices[face[i + 1]];
-                Math::Vector3D e1 = b - a;
-                Math::Vector3D e2 = c - a;
-                Math::Vector3D n(e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x);
-                if (n.length() < 1e-14)
-                    continue; // degenerate triangle
-                triangles.push_back({a, b, c});
-            }
+            mesh.faces.push_back(std::move(face));
+        }
+    }
+    if (mesh.faces.empty())
+        throw std::runtime_error("OBJ file '" + path + "' contains no face");
+    return mesh;
+}
+
+std::vector<std::array<Math::Point3D, 3>> RayTracer::loadOBJTriangles(const std::string &path,
+    const Math::Point3D &position, double scale)
+{
+    ObjMesh mesh = loadOBJMesh(path, position, scale);
+    std::vector<std::array<Math::Point3D, 3>> triangles;
+    for (const auto &face : mesh.faces) {
+        for (std::size_t i = 1; i + 1 < face.size(); ++i) {
+            const Math::Point3D &a = mesh.vertices[face[0]];
+            const Math::Point3D &b = mesh.vertices[face[i]];
+            const Math::Point3D &c = mesh.vertices[face[i + 1]];
+            Math::Vector3D e1 = b - a;
+            Math::Vector3D e2 = c - a;
+            Math::Vector3D n(e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x);
+            if (n.length() < 1e-14)
+                continue; // degenerate triangle
+            triangles.push_back({a, b, c});
         }
     }
     if (triangles.empty())

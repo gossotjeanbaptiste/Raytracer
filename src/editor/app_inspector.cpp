@@ -36,9 +36,32 @@ bool App::numbers(const char *label, Line &line, std::size_t offset, int count, 
     return changed;
 }
 
-void App::addPrefixMenu(Node &node, const char *command, const char *button,
-    std::initializer_list<const char *> kinds)
+// Kinds offered for a "transform:", "material:" or "animate:" line of this node
+static std::vector<const char *> prefixKinds(const std::string &command, const Node &node)
 {
+    bool obj = node.kind == NodeKind::Obj;
+    if (command == "transform")
+        return {"rotate", "translate", "scale", "shear", "matrix"};
+    if (command == "animate") {
+        std::vector<const char *> kinds = {"rotate", "translate", "oscillate", "swing", "pulse"};
+        if (node.kind == NodeKind::Primitive)
+            kinds.push_back("morph");
+        if (obj)
+            kinds.push_back("flow");
+        return kinds;
+    }
+    std::vector<const char *> kinds = {"reflection", "refraction", "phong", "chessboard", "perlin", "texture",
+        "normalmap", "emissive"};
+    if (obj) {
+        kinds.push_back("wireframe");
+        kinds.push_back("wave");
+    }
+    return kinds;
+}
+
+void App::addPrefixMenu(Node &node, const char *command, const char *button)
+{
+    std::vector<const char *> kinds = prefixKinds(command, node);
     if (ImGui::Button(button))
         ImGui::OpenPopup(command);
     if (ImGui::BeginPopup(command)) {
@@ -201,19 +224,16 @@ void App::prefixLine(Node &node, std::size_t i)
 {
     Line &l = node.prefix[i];
     ImGui::PushID(int(i));
-    static const char *transformKinds[] = {"rotate", "translate", "scale", "shear", "matrix"};
-    static const char *materialKinds[] = {"reflection", "refraction", "phong", "chessboard", "perlin", "texture", "normalmap"};
-    static const char *animateKinds[] = {"rotate", "translate", "oscillate", "swing", "pulse", "morph"};
     bool isTransform = l.command == "transform";
     bool isAnimate = l.command == "animate";
-    const char *const *kinds = isTransform ? transformKinds : isAnimate ? animateKinds : materialKinds;
-    int kindCount = isTransform ? 5 : isAnimate ? (node.kind == NodeKind::Primitive ? 6 : 5) : 7;
+    std::vector<const char *> kinds = prefixKinds(l.command, node);
+    int kindCount = int(kinds.size());
     int current = 0;
     for (int k = 0; k < kindCount; ++k)
         if (!l.args.empty() && l.args[0] == kinds[k])
             current = k;
     ImGui::SetNextItemWidth(px(130));
-    if (ImGui::Combo(isTransform ? "##kindT" : isAnimate ? "##kindA" : "##kindM", &current, kinds, kindCount)) {
+    if (ImGui::Combo(isTransform ? "##kindT" : isAnimate ? "##kindA" : "##kindM", &current, kinds.data(), kindCount)) {
         ensureSnapshot();
         l.args = isAnimate && std::string(kinds[current]) == "morph" ? defaultMorphArgs(node)
             : defaultPrefixArgs(l.command, kinds[current]);
@@ -248,6 +268,8 @@ void App::prefixLine(Node &node, std::size_t i)
         } else if (kind == "pulse") {
             num("Amplitude", 0, 1, 0.005, -0.95, 0.95);
             num("Période (s)", 1, 1, 0.01, 0.01, 1e9);
+        } else if (kind == "flow") {
+            num("Vitesse (°/s)", 0, 1, 0.5, -1e9, 1e9);
         } else if (kind == "morph") {
             // "morph PARAM VALUE PERIOD": the parameter is chosen among the object's numbers
             std::vector<std::string> params;
@@ -299,6 +321,14 @@ void App::prefixLine(Node &node, std::size_t i)
     else if (kind == "phong") {
         num("Spéculaire", 0, 1, 0.01, 0, 10);
         num("Brillance", 1, 1, 1, 1, 10000);
+    } else if (kind == "wireframe") {
+        num("Rayon des fils", 0, 1, 0.001, 0.0001, 1e9);
+        if (numeric.args.size() >= 2)
+            num("Un anneau sur", 1, 1, 0.05, 1, 1000);
+    } else if (kind == "wave") {
+        col("Couleur des vagues", 0);
+        num("Vagues", 3, 1, 0.05, 1, 1000);
+        num("Netteté", 4, 1, 0.01, 0.01, 100);
     } else if (kind == "chessboard" || kind == "perlin") {
         col("Couleur A", 0);
         col("Couleur B", 3);
@@ -372,15 +402,11 @@ void App::inspector()
             node = selectedNode();
         }
         if (node) {
-            addPrefixMenu(*node, "transform", "+ Transformation", {"rotate", "translate", "scale", "shear", "matrix"});
+            addPrefixMenu(*node, "transform", "+ Transformation");
             ImGui::SameLine();
-            addPrefixMenu(*node, "material", "+ Matériau",
-                {"reflection", "refraction", "phong", "chessboard", "perlin", "texture", "normalmap"});
+            addPrefixMenu(*node, "material", "+ Matériau");
             ImGui::SameLine();
-            if (node->kind == NodeKind::Primitive)
-                addPrefixMenu(*node, "animate", "+ Animation", {"rotate", "translate", "oscillate", "swing", "pulse", "morph"});
-            else
-                addPrefixMenu(*node, "animate", "+ Animation", {"rotate", "translate", "oscillate", "swing", "pulse"});
+            addPrefixMenu(*node, "animate", "+ Animation");
         }
         if (node && animTime != 0.0 && selectionAnimated())
             ImGui::TextDisabled("Objet animé : gizmo disponible à t = 0 (bouton Stop).");

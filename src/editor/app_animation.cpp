@@ -64,7 +64,7 @@ void App::updateMorphs()
         bool replaced = false;
         for (DrawItem &item : part.items)
             for (std::size_t i = 0; i < view.items.size(); ++i)
-                if (view.items[i].path == item.path && view.items[i].morphing) {
+                if (view.items[i].path == item.path && view.items[i].part == item.part && view.items[i].morphing) {
                     view.items[i] = std::move(item);
                     viewport.reupload(i);
                     replaced = true;

@@ -275,8 +275,7 @@ struct App {
 
     void prefixLine(Node &node, std::size_t i);
 
-    void addPrefixMenu(Node &node, const char *command, const char *button,
-        std::initializer_list<const char *> kinds);
+    void addPrefixMenu(Node &node, const char *command, const char *button);
 
 
     void inspector();
