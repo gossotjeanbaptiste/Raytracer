@@ -52,12 +52,17 @@ namespace Editor {
 
     struct Document {
         std::string path;
+        bool untitled = false; // new scene never saved: `path` is only the base of its relative paths
         std::vector<Node> roots;
         std::vector<std::string> trailingComments; // comments after the last command
 
         // Reads and validates a scene with the engine's own parser. On failure, `error`
         // contains the parser messages ("file:line: ...").
         static bool load(const std::string &path, Document &doc, std::string &error);
+        // Same from a text; `path` is the file the relative paths are resolved from.
+        static bool fromText(const std::string &text, const std::string &path, Document &doc, std::string &error);
+        // Starting point of a new scene (camera, lights, ground), not saved yet.
+        static Document createNew(const std::string &basePath);
         std::string serialize() const;
         // Serializes, validates the result with the engine's parser, then writes the file.
         bool save(const std::string &path, std::string &error) const;

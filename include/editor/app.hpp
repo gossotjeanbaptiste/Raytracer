@@ -79,7 +79,7 @@ struct Gizmo {
     Math::Vector3D startScale;
 };
 
-enum class Confirm { None, Open, Reload, Quit };
+enum class Confirm { None, New, Open, Reload, Quit };
 void loadFont(float size);
 
 const double ANIMATION_SPEEDS[] = {0.25, 0.5, 1.0, 2.0, 4.0};
@@ -105,6 +105,10 @@ struct App {
     double lastFrameMs = 0.0;
     std::string pendingOpen;
     bool browseRequested = false; // "Ouvrir...": file dialog shown by the main loop, outside the ImGui frame
+    bool saveAsRequested = false; // "Enregistrer sous...": same
+    bool pendingNew = false;      // "Nouveau" confirmed
+    Confirm afterSaveAs = Confirm::None; // action waiting for the "save as" of a new scene
+    std::string afterSaveAsTarget;
     Confirm confirm = Confirm::None;
     std::string confirmTarget;
     char pathBuffer[1024] = {0};
@@ -226,6 +230,20 @@ struct App {
     bool save();
 
     void requestOpen(const std::string &path, Confirm kind);
+
+    // ---------------- New scene, save as ----------------
+
+    // Replaces the edited document (open, reload, new scene).
+    void adopt(Document &&loaded, const std::string &status);
+    void requestNew();
+    void newScene();
+    // Saves, or asks for a file name when the scene was never saved.
+    void requestSave();
+    bool saveAs(const std::string &target);
+    // Carries out an action confirmed in the "unsaved changes" popup.
+    void proceed(Confirm kind, const std::string &target);
+    // File dialogs and pending opens, run by the main loop between two frames; true if something happened.
+    bool handleFileRequests();
 
     Node *selectedNode();
 

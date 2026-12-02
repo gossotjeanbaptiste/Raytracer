@@ -457,6 +457,26 @@ static void testAnimation()
         "gizmo rotation written before the 'animate:' lines, which are kept");
 }
 
+static void testNewScene()
+{
+    Document doc = Document::createNew("_new_scene.cfg");
+    std::string error;
+    check(doc.untitled && doc.camera() != nullptr && !doc.roots.empty(),
+        "new scene: untitled, with a camera and default nodes");
+    check(validateSceneText(doc.serialize(), doc.path, error), "new scene passes the engine parser");
+    MeshCache cache;
+    SceneView view = buildSceneView(doc, cache);
+    check(view.camera.valid && !view.items.empty(), "new scene is shown (camera + ground)");
+    // Objects added to it, then saved: the file reads back identically
+    insertNode(doc, {}, makeNode("sphere", Math::Point3D(0, 1, 0), doc.path));
+    bool saved = doc.save("_new_scene.cfg", error);
+    Document back;
+    bool loaded = Document::load("_new_scene.cfg", back, error);
+    std::remove("_new_scene.cfg");
+    check(saved && loaded && !back.untitled && back.serialize() == doc.serialize(),
+        "new scene with an added sphere saved and read back identically");
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && std::string(argv[1]) == "--render")
@@ -472,6 +492,7 @@ int main(int argc, char **argv)
     testFrustumCulling();
     testAnimation();
     testWireframe();
+    testNewScene();
     if (argc == 3 && std::string(argv[1]) == "--restart-test")
         testRendererRestart(argv[2], std::string(argv[2]) + ".cli.ppm");
     std::cout << (failures ? std::to_string(failures) + " test(s) failed\n" : std::string("all tests passed\n"));

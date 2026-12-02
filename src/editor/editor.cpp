@@ -67,7 +67,8 @@ void printEditorUsage(std::ostream &out)
     out << "USAGE: ./raytracer [SCENE_FILE]\n"
         << "\topens the scene editor (a .cfg file can also be dropped on the window)\n"
         << "\t--time SECONDS     shows the animation at this time\n"
-        << "\t--play             starts the animation\n";
+        << "\t--play             starts the animation\n"
+        << "\t--new              starts with a new scene (camera, lights and ground)\n";
 }
 
 int runEditor(int argc, char **argv)
@@ -81,6 +82,7 @@ int runEditor(int argc, char **argv)
     int benchOrbit = 0;
     double timeArg = 0.0;
     bool playArg = false;
+    bool newArg = false;
     int benchAnim = 0;
     bool benchResize = false;
     for (int i = 1; i < argc; ++i) {
@@ -115,6 +117,8 @@ int runEditor(int argc, char **argv)
             timeArg = std::atof(argv[++i]);
         else if (a == "--play")
             playArg = true;
+        else if (a == "--new")
+            newArg = true;
         else if (a == "--bench-resize")
             benchResize = true;
         else if (a == "--bench-anim" && i + 1 < argc)
@@ -221,10 +225,12 @@ int runEditor(int argc, char **argv)
         }
     });
 
-    if (!scenePath.empty())
+    if (newArg)
+        app.newScene();
+    else if (!scenePath.empty())
         app.open(scenePath);
     else
-        app.message = "Ouvrez une scène : tapez son chemin ou glissez un fichier .cfg sur la fenêtre.";
+        app.message = "Créez une scène avec « Nouveau », ou ouvrez-en une : « Ouvrir... », son chemin ou un .cfg glissé sur la fenêtre.";
     if (!selectArg.empty())
         app.selected = pathFromString(selectArg);
     if (timeArg > 0.0 && app.anim.animated)
@@ -482,25 +488,8 @@ int runEditor(int argc, char **argv)
             app.renderer.setPaused(app.pauseWhenUnfocused && (!app.focused || app.iconified));
             if (app.renderPending && now() >= app.lastEditTime + 1.5)
                 app.startRender();
-            if (app.browseRequested) {
-                app.browseRequested = false;
-                std::string chosen;
-                FileDialogResult result = openSceneDialog(app.window, app.doc.path, chosen);
-                if (result == FileDialogResult::Picked) {
-                    app.requestOpen(chosen, Confirm::Open);
-                } else if (result == FileDialogResult::Unavailable) {
-                    app.message = "Pas de fenêtre de choix de fichier (installer zenity ou kdialog) : "
-                                  "tapez le chemin du .cfg puis Entrée.";
-                    app.messageIsError = true;
-                }
+            if (app.handleFileRequests())
                 extraFrames = 2;
-            }
-            if (!app.pendingOpen.empty()) {
-                std::string path = app.pendingOpen;
-                app.pendingOpen.clear();
-                app.open(path);
-                extraFrames = 2;
-            }
             int fw, fh;
             glfwGetFramebufferSize(app.window, &fw, &fh);
             if (fw == 0 || fh == 0)
