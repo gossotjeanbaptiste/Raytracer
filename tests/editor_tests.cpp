@@ -334,6 +334,33 @@ static const char *ANIMATED_SCENE =
     "animate: morph power 3 4\n"
     "mandelbulb: -3 1 0 1 8 4 230 160 90\n";
 
+// Wireframe obj with waves and flow: one item per colour band (some may be empty), finite scene
+// bounds (an empty band must not spread infinite bounds: the orbit camera frames them), re-meshed
+// with the time.
+static void testWireframe()
+{
+    Document doc = docFromText("camera: 0 0 -6.5 50 64 64\nanimate: flow 10\nmaterial: emissive\n"
+                               "material: wireframe 0.0035 2\nmaterial: wave 255 205 90 6 3\n"
+                               "obj: assets/torus_knot.obj 0 0 0 2.5 70 88 120\n");
+    MeshCache cache;
+    SceneView view = buildSceneView(doc, cache);
+    std::size_t parts = 0, empty = 0;
+    bool emissive = true;
+    for (const DrawItem &it : view.items) {
+        ++parts;
+        empty += it.triangles.empty() ? 1 : 0;
+        emissive &= it.emissive;
+    }
+    const RayTracer::AABB &b = view.bounds;
+    bool finite = std::isfinite(b.min.x) && std::isfinite(b.max.x) && b.max.x - b.min.x < 10.0 && b.max.x > b.min.x;
+    check(parts == 16 && emissive && finite, "wireframe obj: 16 colour bands (" + std::to_string(empty)
+        + " empty), emissive, finite scene bounds");
+    SceneView later = buildSceneView(doc, cache, 1.0, true, true);
+    bool moved = later.items.size() == view.items.size() && !later.items.empty()
+        && later.items[0].triangles != view.items[0].triangles;
+    check(moved, "animate: flow re-meshes the wireframe with the time");
+}
+
 static void testAnimation()
 {
     // Engine: at rest at t = 0, and the expected movement later
@@ -444,6 +471,7 @@ int main(int argc, char **argv)
     testCameraSync();
     testFrustumCulling();
     testAnimation();
+    testWireframe();
     if (argc == 3 && std::string(argv[1]) == "--restart-test")
         testRendererRestart(argv[2], std::string(argv[2]) + ".cli.ppm");
     std::cout << (failures ? std::to_string(failures) + " test(s) failed\n" : std::string("all tests passed\n"));

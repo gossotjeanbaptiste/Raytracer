@@ -18,8 +18,24 @@ namespace RayTracer {
         double flow = 0.0;              // distance travelled along the tube, in degrees (360 = whole tube)
     };
 
-    // A cage of thin cylinders along the edges, with a small sphere at each vertex, in a BVH.
-    //
+    // Geometry of the cage: wires along the edges and a joint at each vertex. `wave` is the
+    // position in the colour wave (0 = object colour, 1 = crest), used by the editor preview.
+    struct WireCage {
+        struct Wire {
+            Math::Point3D a;
+            Math::Point3D b;
+            Math::Vector4D color;
+            double wave = 0.0;
+        };
+        struct Joint {
+            Math::Point3D position;
+            Math::Vector4D color;
+            double wave = 0.0;
+        };
+        std::vector<Wire> wires;
+        std::vector<Joint> joints;
+    };
+
     // A tube stored ring by ring (each quad joins two neighbour vertices of a ring to the same two
     // of the next ring, like scenes/assets/torus_knot.obj) gets rings around the tube and rails
     // along it, and can have waves and flow: the vertices slide towards the next rings
@@ -27,5 +43,8 @@ namespace RayTracer {
     // The loop is seamless when the distance travelled is a whole number of waves.
     // Any other mesh gets one wire per face edge (no waves, no flow).
     // Throws std::runtime_error if the style cannot be applied to the mesh.
+    WireCage wireframeCage(const ObjMesh &mesh, const WireframeStyle &style);
+
+    // The cage as primitives: thin cylinders for the wires, small spheres at the joints, in a BVH.
     std::shared_ptr<Group> buildWireframe(const ObjMesh &mesh, const WireframeStyle &style, bool useBVH);
 }

@@ -12,29 +12,6 @@ using namespace RayTracer;
 namespace {
     const double PI = 3.14159265358979323846;
 
-    class CageBuilder {
-        public:
-            explicit CageBuilder(double radius) : radius(radius) {}
-
-            void wire(const Math::Point3D &a, const Math::Point3D &b, const Math::Vector4D &color)
-            {
-                Math::Vector3D d = b - a;
-                double length = d.length();
-                if (length > 1e-12)
-                    parts.push_back(std::make_shared<LimitedCylinder>(a, radius, length, d, color));
-            }
-
-            void joint(const Math::Point3D &p, const Math::Vector4D &color)
-            {
-                parts.push_back(std::make_shared<Sphere>(p, radius, color));
-            }
-
-            std::vector<std::shared_ptr<IPrimitive>> parts;
-
-        private:
-            double radius;
-    };
-
     // Number of vertices per ring if the mesh is a tube stored ring by ring, else 0.
     std::size_t tubeRingSize(const ObjMesh &mesh)
     {
@@ -65,17 +42,22 @@ namespace {
         return m;
     }
 
-    Math::Vector4D waveColorAt(const WireframeStyle &style, double u)
+    // Wave value (0..1) and colour at curve position u (0..1 = the whole tube)
+    double waveAt(const WireframeStyle &style, double u)
     {
         if (style.waves <= 0)
-            return style.color;
-        double wave = std::pow(0.5 + 0.5 * std::cos(2.0 * PI * style.waves * u), style.waveSharpness);
+            return 0.0;
+        return std::pow(0.5 + 0.5 * std::cos(2.0 * PI * style.waves * u), style.waveSharpness);
+    }
+
+    Math::Vector4D colorOf(const WireframeStyle &style, double wave)
+    {
         const Math::Vector4D &c = style.color;
         const Math::Vector3D &w = style.waveColor;
         return Math::Vector4D(c.x + (w.x - c.x) * wave, c.y + (w.y - c.y) * wave, c.z + (w.z - c.z) * wave, c.w);
     }
 
-    void buildTube(const ObjMesh &mesh, std::size_t sides, const WireframeStyle &style, CageBuilder &cage)
+    void tubeCage(const ObjMesh &mesh, std::size_t sides, const WireframeStyle &style, WireCage &cage)
     {
         const std::size_t rings = mesh.vertices.size() / sides;
         const std::size_t step = static_cast<std::size_t>(style.ringStep);
@@ -100,24 +82,26 @@ namespace {
             }
             return ring;
         };
-        auto position = [&](double ring) { return (ring + shift) / static_cast<double>(rings); };
+        auto waveOfRing = [&](double ring) { return waveAt(style, (ring + shift) / static_cast<double>(rings)); };
 
         std::vector<Math::Point3D> current = slid(0);
         const std::vector<Math::Point3D> first = current;
         for (std::size_t i = 0; i < rings; i += step) {
             std::vector<Math::Point3D> next = i + step < rings ? slid(i + step) : first;
-            Math::Vector4D ringColor = waveColorAt(style, position(static_cast<double>(i)));
-            Math::Vector4D railColor = waveColorAt(style, position(static_cast<double>(i) + step / 2.0));
+            double ringWave = waveOfRing(static_cast<double>(i));
+            double railWave = waveOfRing(static_cast<double>(i) + static_cast<double>(step) / 2.0);
+            Math::Vector4D ringColor = colorOf(style, ringWave);
+            Math::Vector4D railColor = colorOf(style, railWave);
             for (std::size_t j = 0; j < sides; ++j) {
-                cage.wire(current[j], current[(j + 1) % sides], ringColor); // around the tube
-                cage.wire(current[j], next[j], railColor);                  // along the tube
-                cage.joint(current[j], ringColor);
+                cage.wires.push_back({current[j], current[(j + 1) % sides], ringColor, ringWave}); // around the tube
+                cage.wires.push_back({current[j], next[j], railColor, railWave});                  // along the tube
+                cage.joints.push_back({current[j], ringColor, ringWave});
             }
             current = std::move(next);
         }
     }
 
-    void buildEdges(const ObjMesh &mesh, const WireframeStyle &style, CageBuilder &cage)
+    void edgeCage(const ObjMesh &mesh, const WireframeStyle &style, WireCage &cage)
     {
         std::set<std::pair<std::size_t, std::size_t>> edges;
         for (const std::vector<std::size_t> &face : mesh.faces)
@@ -127,26 +111,42 @@ namespace {
             }
         std::vector<bool> used(mesh.vertices.size(), false);
         for (const auto &[a, b] : edges) {
-            cage.wire(mesh.vertices[a], mesh.vertices[b], style.color);
+            cage.wires.push_back({mesh.vertices[a], mesh.vertices[b], style.color, 0.0});
             used[a] = used[b] = true;
         }
         for (std::size_t i = 0; i < used.size(); ++i)
             if (used[i])
-                cage.joint(mesh.vertices[i], style.color);
+                cage.joints.push_back({mesh.vertices[i], style.color, 0.0});
     }
 }
 
-std::shared_ptr<Group> RayTracer::buildWireframe(const ObjMesh &mesh, const WireframeStyle &style, bool useBVH)
+WireCage RayTracer::wireframeCage(const ObjMesh &mesh, const WireframeStyle &style)
 {
-    CageBuilder cage(style.radius);
+    WireCage cage;
     std::size_t sides = tubeRingSize(mesh);
     if (sides > 0) {
-        buildTube(mesh, sides, style, cage);
+        tubeCage(mesh, sides, style, cage);
     } else {
         if (style.waves > 0 || style.flowing || style.ringStep > 1)
             throw std::runtime_error("waves, flow and ring step need a tube mesh stored ring by ring "
                 "(quads joining each ring to the next one)");
-        buildEdges(mesh, style, cage);
+        edgeCage(mesh, style, cage);
     }
-    return std::make_shared<Group>(std::move(cage.parts), useBVH);
+    return cage;
+}
+
+std::shared_ptr<Group> RayTracer::buildWireframe(const ObjMesh &mesh, const WireframeStyle &style, bool useBVH)
+{
+    WireCage cage = wireframeCage(mesh, style);
+    std::vector<std::shared_ptr<IPrimitive>> parts;
+    parts.reserve(cage.wires.size() + cage.joints.size());
+    for (const WireCage::Wire &w : cage.wires) {
+        Math::Vector3D d = w.b - w.a;
+        double length = d.length();
+        if (length > 1e-12)
+            parts.push_back(std::make_shared<LimitedCylinder>(w.a, style.radius, length, d, w.color));
+    }
+    for (const WireCage::Joint &j : cage.joints)
+        parts.push_back(std::make_shared<Sphere>(j.position, style.radius, j.color));
+    return std::make_shared<Group>(std::move(parts), useBVH);
 }
