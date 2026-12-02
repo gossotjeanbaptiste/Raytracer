@@ -82,6 +82,7 @@ int runEditor(int argc, char **argv)
     double timeArg = 0.0;
     bool playArg = false;
     int benchAnim = 0;
+    bool benchResize = false;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--screenshot" && i + 1 < argc)
@@ -114,6 +115,8 @@ int runEditor(int argc, char **argv)
             timeArg = std::atof(argv[++i]);
         else if (a == "--play")
             playArg = true;
+        else if (a == "--bench-resize")
+            benchResize = true;
         else if (a == "--bench-anim" && i + 1 < argc)
             benchAnim = std::atoi(argv[++i]);
         else if (a == "--bench-orbit" && i + 1 < argc)
@@ -201,6 +204,9 @@ int runEditor(int argc, char **argv)
     glfwSetWindowFocusCallback(app.window, [](GLFWwindow *w, int focused) {
         static_cast<App *>(glfwGetWindowUserPointer(w))->focused = focused != 0;
     });
+    // Once: asking the screen mode while Windows moves / maximizes the window can block for seconds.
+    // On a larger screen, the buffers simply grow once at the first maximize.
+    app.reserveScreenSize();
     glfwSetWindowIconifyCallback(app.window, [](GLFWwindow *w, int iconified) {
         static_cast<App *>(glfwGetWindowUserPointer(w))->iconified = iconified != 0;
     });
@@ -278,6 +284,33 @@ int runEditor(int argc, char **argv)
         glDeleteFramebuffers(1, &fbo);
         glDeleteRenderbuffers(1, &depth);
         glDeleteTextures(1, &color);
+    } else if (benchResize) {
+        // Debug: cost of each frame around maximize / restore (the real window operations)
+        auto waitGpu = []() {
+            unsigned char pixel[4];
+            glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+        };
+        const struct { void (*apply)(GLFWwindow *); int frames; } steps[] = {
+            {nullptr, 3}, {glfwMaximizeWindow, 4}, {glfwRestoreWindow, 3}, {glfwMaximizeWindow, 3}};
+        glfwShowWindow(app.window);
+        for (const auto &step : steps) {
+            if (step.apply)
+                step.apply(app.window);
+            for (int i = 0; i < step.frames; ++i) {
+                glfwPollEvents();
+                int fw, fh;
+                glfwGetFramebufferSize(app.window, &fw, &fh);
+                auto t0 = std::chrono::steady_clock::now();
+                app.frame(fw, fh);
+                waitGpu();
+                auto t1 = std::chrono::steady_clock::now();
+                glfwSwapBuffers(app.window);
+                waitGpu();
+                auto t2 = std::chrono::steady_clock::now();
+                std::cout << fw << "x" << fh << "  frame " << std::chrono::duration<double, std::milli>(t1 - t0).count()
+                          << " ms, swap " << std::chrono::duration<double, std::milli>(t2 - t1).count() << " ms\n";
+            }
+        }
     } else if (benchAnim > 0) {
         // Debug: cost of one playback frame (scene at the next time + upload + render), in ms.
         int w = 1280, h = 720;

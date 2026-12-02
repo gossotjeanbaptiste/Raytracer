@@ -150,6 +150,8 @@ struct App {
     int morphSwaps = 0;               // re-meshed deformations swapped in (statistics)
     bool scrubPreview = false;        // the time slider is being dragged
 
+    int lastFbWidth = 0, lastFbHeight = 0; // framebuffer size of the previous frame
+
     // Viewport interaction
     float vx = 0, vy = 0, vw = 1, vh = 1;
     Gizmo gizmo;
@@ -215,6 +217,9 @@ struct App {
     // ---------------- Files ----------------
 
     void resetCamera();
+
+    // Gives the viewport the size of the screen showing the window (see Viewport::reserveSize).
+    void reserveScreenSize();
 
     bool open(const std::string &path);
 

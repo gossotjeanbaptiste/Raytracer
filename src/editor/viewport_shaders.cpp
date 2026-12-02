@@ -97,7 +97,6 @@ uniform sampler2DArray uEnv;
 uniform int uPlanar;         // 1: mirror plane, sample the mirror texture
 uniform sampler2D uMirror;
 uniform vec2 uViewOrigin;
-uniform vec2 uViewSize;
 
 const float PI = 3.14159265358979;
 
@@ -318,7 +317,7 @@ void main()
     color = min(color, vec3(1.0));
     if (uReflection > 0.0) {
         if (uPlanar == 1)
-            color = mix(color, texture(uMirror, (gl_FragCoord.xy - uViewOrigin) / uViewSize).rgb, uReflection);
+            color = mix(color, texture(uMirror, (gl_FragCoord.xy - uViewOrigin) / vec2(textureSize(uMirror, 0))).rgb, uReflection);
         else if (uEnvLayer >= 0)
             color = mix(color, environment(reflect(-V, N)), uReflection);
     }

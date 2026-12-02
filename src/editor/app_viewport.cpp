@@ -151,6 +151,15 @@ void App::drawRenderInViewport()
 void App::frame(int fbWidth, int fbHeight)
 {
     auto start = std::chrono::steady_clock::now();
+    if ((fbWidth != lastFbWidth || fbHeight != lastFbHeight) && lastFbWidth > 0) {
+        // The window was resized (maximize...): reading one pixel of the window makes the driver
+        // set up the resized window image now. Without it, the next frames can freeze for one to
+        // three seconds on Intel graphics (measured with --bench-resize; glFinish does not help).
+        unsigned char pixel[4];
+        glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    }
+    lastFbWidth = fbWidth;
+    lastFbHeight = fbHeight;
     advanceAnimation();
     updateRenderTexture();
     applyUiScale();

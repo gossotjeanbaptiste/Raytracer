@@ -272,20 +272,22 @@ void Viewport::renderMirrors(int width, int height, const float viewProj[16], co
             glGenTextures(1, &mirror.color);
             glGenRenderbuffers(1, &mirror.depth);
         }
-        if (mirror.width != width || mirror.height != height) {
+        if (mirror.width < width || mirror.height < height) {
+            // Created at the reserved size (screen): the view uses its bottom-left corner
+            int w = std::max(width, reservedWidth), h = std::max(height, reservedHeight);
             glBindTexture(GL_TEXTURE_2D, mirror.color);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             glBindRenderbuffer(GL_RENDERBUFFER, mirror.depth);
-            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
             glBindFramebuffer(GL_FRAMEBUFFER, mirror.fbo);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mirror.color, 0);
             glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, mirror.depth);
-            mirror.width = width;
-            mirror.height = height;
+            mirror.width = w;
+            mirror.height = h;
         }
         const float *n = g.item->planeNormal, *p0 = g.item->planePoint;
         double nd = double(n[0]) * p0[0] + double(n[1]) * p0[1] + double(n[2]) * p0[2];

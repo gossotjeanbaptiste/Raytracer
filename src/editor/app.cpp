@@ -289,6 +289,38 @@ void App::resetCamera()
     }
 }
 
+void App::reserveScreenSize()
+{
+    int wx, wy, ww, wh, fw, fh;
+    glfwGetWindowPos(window, &wx, &wy);
+    glfwGetWindowSize(window, &ww, &wh);
+    glfwGetFramebufferSize(window, &fw, &fh);
+    if (ww <= 0 || wh <= 0)
+        return; // minimised
+    // Screen containing the centre of the window (else the first one)
+    int count = 0;
+    GLFWmonitor **monitors = glfwGetMonitors(&count);
+    const GLFWvidmode *best = nullptr;
+    for (int i = 0; i < count; ++i) {
+        const GLFWvidmode *mode = glfwGetVideoMode(monitors[i]);
+        int mx, my;
+        glfwGetMonitorPos(monitors[i], &mx, &my);
+        if (!mode)
+            continue;
+        if (!best)
+            best = mode;
+        int cx = wx + ww / 2, cy = wy + wh / 2;
+        if (cx >= mx && cx < mx + mode->width && cy >= my && cy < my + mode->height) {
+            best = mode;
+            break;
+        }
+    }
+    if (!best)
+        return;
+    // Screen coordinates -> framebuffer pixels (they differ on high-density screens on macOS)
+    viewport.reserveSize(int(best->width * double(fw) / ww), int(best->height * double(fh) / wh));
+}
+
 bool App::open(const std::string &path)
 {
     bool reloading = !doc.path.empty() && path == doc.path;
