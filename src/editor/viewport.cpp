@@ -355,7 +355,6 @@ int Viewport::drawScene(const float viewProj[16], const double eye[3], const dou
     if (pass.clip)
         glUniform4fv(glGetUniformLocation(program, "uClipPlane"), 1, pass.clipPlane);
     glUniform2f(glGetUniformLocation(program, "uViewOrigin"), pass.viewOrigin[0], pass.viewOrigin[1]);
-    glUniform2f(glGetUniformLocation(program, "uViewSize"), pass.viewSize[0], pass.viewSize[1]);
     glActiveTexture(GL_TEXTURE0 + U_PERM);
     glBindTexture(GL_TEXTURE_2D, permTexture);
 
@@ -452,8 +451,10 @@ bool Viewport::ensureMsaa(int width, int height)
     int samples = std::min(4, maxSamples);
     if (samples < 2)
         return false; // MSAA not available: plain rendering
-    if (msaaFbo && msaaWidth == width && msaaHeight == height)
-        return true;
+    if (msaaFbo && msaaWidth >= width && msaaHeight >= height)
+        return msaaOk; // the view uses the bottom-left corner of a larger buffer
+    width = std::max(width, reservedWidth);
+    height = std::max(height, reservedHeight);
     if (!msaaFbo) {
         glGenFramebuffers(1, &msaaFbo);
         glGenRenderbuffers(1, &msaaColor);
@@ -472,8 +473,15 @@ bool Viewport::ensureMsaa(int width, int height)
     glBindFramebuffer(GL_FRAMEBUFFER, GLuint(previous));
     msaaWidth = width;
     msaaHeight = height;
+    msaaOk = ok;
     lastStats.samples = ok ? samples : 0;
     return ok;
+}
+
+void Viewport::reserveSize(int width, int height)
+{
+    reservedWidth = std::max(0, width);
+    reservedHeight = std::max(0, height);
 }
 
 // ---------------- Main view ----------------
@@ -530,8 +538,6 @@ void Viewport::render(int x, int y, int width, int height, const OrbitCamera &ca
     pass.environment = qualityMode;
     pass.planar = qualityMode;
     pass.frustum = &frustum;
-    pass.viewSize[0] = float(width);
-    pass.viewSize[1] = float(height);
     if (msaa) {
         glBindFramebuffer(GL_FRAMEBUFFER, msaaFbo);
         glViewport(0, 0, width, height);

@@ -59,6 +59,9 @@ namespace Editor {
             void render(int x, int y, int width, int height, const OrbitCamera &camera,
                 const std::optional<NodePath> &selection, bool interacting = false, bool animating = false);
             void releaseTextures();
+            // Largest size the view can take (the screen showing the window). The anti-aliasing and
+            // mirror buffers are created at this size, so maximizing the window does not re-create them.
+            void reserveSize(int width, int height);
             const Stats &stats() const { return lastStats; }
 
         private:
@@ -81,7 +84,6 @@ namespace Editor {
                 bool clip = false;
                 float clipPlane[4] = {0, 0, 0, 0};
                 float viewOrigin[2] = {0, 0};
-                float viewSize[2] = {1, 1};
                 const Frustum *frustum = nullptr;
             };
 
@@ -103,6 +105,8 @@ namespace Editor {
             // Quality resources (created lazily, released in économe mode)
             GLuint msaaFbo = 0, msaaColor = 0, msaaDepth = 0;
             int msaaWidth = 0, msaaHeight = 0, maxSamples = 0;
+            bool msaaOk = false;
+            int reservedWidth = 0, reservedHeight = 0; // see reserveSize
             GLuint shadowFbo = 0;
             GLuint dirDepth = 0, dirTransDepth = 0, dirTrans = 0;
             GLuint pointDepth = 0, pointTransDepth = 0, pointTrans = 0;
