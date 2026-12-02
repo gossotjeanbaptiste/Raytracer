@@ -2,6 +2,7 @@
 #include "utility/factory.hpp"
 #include "utility/objloader.hpp"
 #include "primitives/group.hpp"
+#include "primitives/wireframe.hpp"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -179,7 +180,8 @@ bool SceneParser::parseMaterial(const std::vector<std::string> &tokens, State &s
     static const char *USAGE = "expected one of: 'material: reflection R', 'material: refraction IOR', "
         "'material: phong KS SHININESS', 'material: chessboard r g b r g b SIZE', "
         "'material: perlin r g b r g b SCALE', 'material: texture FILE.ppm planar|spherical|cylindrical SCALE', "
-        "'material: normalmap FILE.ppm planar|spherical|cylindrical SCALE STRENGTH'";
+        "'material: normalmap FILE.ppm planar|spherical|cylindrical SCALE STRENGTH', 'material: emissive', "
+        "'material: wireframe RADIUS [RING_STEP]' or 'material: wave r g b COUNT SHARPNESS' (the last two: obj only)";
     if (tokens.size() < 2) {
         reportError(state.file, state.lineNum, USAGE);
         return false;
@@ -229,6 +231,18 @@ bool SceneParser::parseMaterial(const std::vector<std::string> &tokens, State &s
         m.reflection = v[0];
     } else if (type == "refraction" && v.size() == 1 && v[0] >= 1.0 && v[0] <= 5.0) {
         m.refractionIndex = v[0];
+    } else if (type == "emissive" && v.empty()) {
+        m.emissive = true;
+        state.emissive = true;
+    } else if (type == "wireframe" && (v.size() == 1 || v.size() == 2) && v[0] > 0.0
+        && (v.size() == 1 || (v[1] >= 1.0 && v[1] <= 1000.0 && v[1] == std::floor(v[1])))) {
+        m.wireRadius = v[0];
+        m.wireRingStep = v.size() == 2 ? static_cast<int>(v[1]) : 1;
+    } else if (type == "wave" && v.size() == 5 && validRGB(v, 0) && v[3] >= 1.0 && v[3] <= 1000.0
+        && v[3] == std::floor(v[3]) && v[4] > 0.0 && v[4] <= 100.0) {
+        m.waveColor = Math::Vector3D(v[0], v[1], v[2]);
+        m.waves = static_cast<int>(v[3]);
+        m.waveSharpness = v[4];
     } else if (type == "phong" && v.size() == 2 && v[0] >= 0.0 && v[0] <= 10.0 && v[1] >= 1.0 && v[1] <= 10000.0) {
         m.specular = v[0];
         m.shininess = v[1];
@@ -330,6 +344,14 @@ bool SceneParser::parseBackground(const std::vector<double> &v, State &state)
 
 // ============ SCENE GRAPH ============
 
+// "material: wireframe" and "material: wave" change how an .obj is built: elsewhere they do nothing
+static void warnObjOnlyMaterial(const std::shared_ptr<Material> &material, const std::string &what,
+    const std::string &file, int line)
+{
+    if (material && (material->wireRadius > 0.0 || material->waves > 0))
+        reportWarning(file, line, "'material: wireframe' / 'material: wave' only apply to an obj, ignored on " + what);
+}
+
 // Wraps a freshly created object with the pending material and transform
 // (Decorators) and adds it to the current group.
 bool SceneParser::addPrimitive(std::shared_ptr<IPrimitive> object, const Math::Point3D &pivot, State &state)
@@ -360,6 +382,7 @@ bool SceneParser::parseGroup(const std::vector<double> &v, State &state)
     }
     if (!refuseMorphs("a group", state))
         return false;
+    warnObjOnlyMaterial(state.pendingMaterial, "a group", state.file, state.lineNum);
     Context ctx;
     ctx.transform = state.pendingTransform;
     ctx.material = state.pendingMaterial;
@@ -474,6 +497,18 @@ bool SceneParser::parseObj(const std::vector<std::string> &tokens, State &state)
         reportError(state.file, state.lineNum, USAGE);
         return false;
     }
+    // "animate: flow" is for the wireframe of the mesh, the other morphs are refused
+    WireframeStyle style;
+    auto &morphs = state.pendingMorphs;
+    for (auto it = morphs.begin(); it != morphs.end();) {
+        if (it->param != FLOW_PARAM) {
+            ++it;
+            continue;
+        }
+        style.flowing = true;
+        style.flow += it->target;
+        it = morphs.erase(it);
+    }
     if (!refuseMorphs("an obj file", state))
         return false;
     std::vector<double> v;
@@ -485,9 +520,28 @@ bool SceneParser::parseObj(const std::vector<std::string> &tokens, State &state)
         return false;
     }
     Math::Point3D position(v[0], v[1], v[2]);
+    Math::Vector4D color(v[4], v[5], v[6], alpha);
+    const Material *material = state.pendingMaterial.get();
+    bool wireframe = material != nullptr && material->wireRadius > 0.0;
+    if (!wireframe && (style.flowing || (material != nullptr && material->waves > 0))) {
+        reportError(state.file, state.lineNum, "'animate: flow' and 'material: wave' need 'material: wireframe'");
+        return false;
+    }
     try {
-        auto mesh = loadOBJ(resolvePath(state.file, tokens[1]), position, v[3],
-            Math::Vector4D(v[4], v[5], v[6], alpha), state.settings.useBVH);
+        std::string path = resolvePath(state.file, tokens[1]);
+        std::shared_ptr<IPrimitive> mesh;
+        if (wireframe) {
+            // The wire radius is in the units of the file, like the vertices
+            style.radius = material->wireRadius * v[3];
+            style.ringStep = material->wireRingStep;
+            style.color = color;
+            style.waves = material->waves;
+            style.waveColor = material->waveColor;
+            style.waveSharpness = material->waveSharpness;
+            mesh = buildWireframe(loadOBJMesh(path, position, v[3]), style, state.settings.useBVH);
+        } else {
+            mesh = loadOBJ(path, position, v[3], color, state.settings.useBVH);
+        }
         return addPrimitive(mesh, position, state);
     } catch (const std::exception &e) {
         reportError(state.file, state.lineNum, e.what());
@@ -586,6 +640,7 @@ bool SceneParser::parseLine(const std::string &rawLine, State &state)
                 return false;
             }
         }
+        warnObjOnlyMaterial(state.pendingMaterial, "'" + name + ":'", state.file, state.lineNum);
         auto created = entry->create(values);
         if (!created.object) {
             reportError(state.file, state.lineNum, "invalid values for '" + name + ":' (expected: "
@@ -644,7 +699,7 @@ bool SceneParser::finish(State &state)
     for (auto &prim : state.contexts.front().children)
         state.scene.addPrimitive(prim);
     state.scene.build(state.settings.useBVH);
-    if (state.scene.lightCount() == 0)
+    if (state.scene.lightCount() == 0 && !state.emissive)
         std::cerr << "Warning: no light in the scene, the image will be black\n";
     return true;
 }

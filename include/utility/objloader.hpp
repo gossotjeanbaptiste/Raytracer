@@ -13,6 +13,13 @@ namespace RayTracer {
     // Every other directive (vt, vn, o, g, s, usemtl, mtllib...) is ignored.
     // Vertices are transformed as: position + vertex * scale.
     // Throws std::runtime_error with "file:line: message" on error.
+    // Vertices (already placed) and polygons (0-based vertex indices) of a file, as written.
+    struct ObjMesh {
+        std::vector<Math::Point3D> vertices;
+        std::vector<std::vector<std::size_t>> faces;
+    };
+    ObjMesh loadOBJMesh(const std::string &path, const Math::Point3D &position, double scale);
+
     std::shared_ptr<Group> loadOBJ(const std::string &path, const Math::Point3D &position,
         double scale, const Math::Vector4D &color, bool useBVH = true);
 

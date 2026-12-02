@@ -48,6 +48,7 @@ namespace RayTracer {
                 std::string file;
                 int lineNum = 0;
                 bool cameraFound = false;
+                bool emissive = false;                   // a "material: emissive" shows without light
 
                 State(Scene &s, Camera &c, RenderSettings &r) : scene(s), camera(c), settings(r) {}
             };

@@ -62,6 +62,8 @@ double Scene::transmittance(const Ray &ray, double maxDistance) const
 
 Math::Vector3D Scene::shadeSurface(const HitRecord &record, const Math::Vector3D &toViewer) const
 {
+    if (record.material != nullptr && record.material->emissive)
+        return Math::Vector3D(record.color.x, record.color.y, record.color.z);
     Math::Vector3D diffuse(0, 0, 0);
     Math::Vector3D specular(0, 0, 0);
     for (const auto &source : lights) {

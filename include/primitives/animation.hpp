@@ -18,6 +18,8 @@ namespace RayTracer {
     //   animate: morph PARAM VALUE PERIOD  a parameter of the primitive (name taken from its usage,
     //                                      e.g. "power" for the Mandelbulb, "radius", "r") goes to
     //                                      VALUE and back once per PERIOD (primitives only)
+    //   animate: flow SPEED                a wireframe .obj tube slides along its own curve, SPEED in
+    //                                      degrees of the curve per second (360 = the whole tube)
     //
     // A "group:" with a pivot and "animate: rotate" makes its content orbit around the pivot.
     struct Morph {
@@ -25,6 +27,10 @@ namespace RayTracer {
         double target = 0.0;
         double period = 1.0;
     };
+
+    // "animate: flow" is kept with the morphs (it is not a transform either), as the parameter
+    // FLOW_PARAM, `target` holding the distance already travelled at the time of the scene (degrees).
+    inline const char *const FLOW_PARAM = "flow";
 
     namespace Animation {
         // Applies one "animate:" line (given without the command) at `time`: rigid kinds are

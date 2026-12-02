@@ -347,10 +347,11 @@ std::vector<std::string> Editor::defaultPrefixArgs(const std::string &command, c
     static const std::map<std::string, std::string> materials = {
         {"reflection", "0.5"}, {"refraction", "1.5"}, {"phong", "0.8 50"},
         {"chessboard", "240 240 240 30 30 30 0.5"}, {"perlin", "245 245 240 70 70 90 2"},
-        {"texture", "assets/bricks.ppm planar 1"}, {"normalmap", "assets/bricks_normal.ppm planar 1 1"}};
+        {"texture", "assets/bricks.ppm planar 1"}, {"normalmap", "assets/bricks_normal.ppm planar 1 1"},
+        {"emissive", ""}, {"wireframe", "0.01 2"}, {"wave", "255 205 90 6 3"}};
     static const std::map<std::string, std::string> animations = {
         {"rotate", "0 45 0"}, {"translate", "0 0.2 0"}, {"oscillate", "0 0.5 0 2"}, {"swing", "0 0 20 2"},
-        {"pulse", "0.1 1"}, {"morph", "scale 2 4"}};
+        {"pulse", "0.1 1"}, {"morph", "scale 2 4"}, {"flow", "10"}};
     const auto &table = command == "transform" ? transforms : command == "animate" ? animations : materials;
     std::vector<std::string> args = {kind};
     auto it = table.find(kind);
