@@ -171,11 +171,20 @@ Pour mesurer le gain du partitionnement de l'espace : `RAYTRACER_NO_BVH=1 ./rayt
 
 Un éditeur graphique (GLFW + Dear ImGui + OpenGL 3.3) est dans [editor/](editor/). Le viewport est **rasterisé par le GPU**, ce qui coûte très peu même sur un GPU intégré ; le raytracer, lui, tourne sur le CPU et seulement à la demande.
 
+Il se compile avec le même Makefile, sous Windows comme sous Linux (il faut CMake ; GLFW et ImGui sont téléchargés la première fois). L'exécutable est créé à la racine, à côté de `./raytracer` :
+
 ```bash
-cmake -S editor -B editor/build              # télécharge GLFW et ImGui la première fois
-cmake --build editor/build --config Release
-editor/bin/raytracer_editor scenes/epic.cfg   # ou glisser un .cfg sur la fenêtre
+make editor                          # compile ./raytracer_editor (raytracer_editor.exe sous Windows)
+./raytracer_editor scenes/epic.cfg   # ou glisser un .cfg sur la fenêtre
+make editor_tests                    # compile et lance les tests de l'éditeur
+make editor_re                       # recompile l'éditeur
+make editor_clean                    # supprime les fichiers compilés de l'éditeur
+make editor_fclean                   # supprime aussi l'exécutable et les dépendances téléchargées
 ```
+
+- **Windows** : il faut GNU Make (`winget install ezwinports.make`) et Visual Studio (C++). `make`, `make re`, `make clean` et `make fclean` y agissent sur l'éditeur, puisque le raytracer en ligne de commande se compile sous Linux / WSL.
+- **Linux** : paquets X11 et OpenGL de développement, par exemple `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev`.
+- Sans `make`, les commandes CMake équivalentes sont `cmake -S editor -B editor/build` puis `cmake --build editor/build --config Release`.
 
 - **Viewport** : mêmes positions, transformations, couleurs et éclairage que le raytracer (sans ombres ni reflets), avec les textures (damier, Perlin, images, normal maps) et un maillage du tanglecube et de la Mandelbulb.
 - **Sélection** : clic dans la vue ou dans la liste de gauche.
@@ -187,7 +196,7 @@ editor/bin/raytracer_editor scenes/epic.cfg   # ou glisser un .cfg sur la fenêt
 - **Fichiers** : le `.cfg` est lu et réécrit à l'identique ; seules les lignes modifiées changent, et les commentaires sont conservés. Une confirmation est demandée avant de perdre des modifications.
 - **Rendu de la vue** (barre d'état) : *Économe* (pas d'ombres ni de reflets) ou *Qualité* : anticrénelage MSAA 4x, ombres de toutes les lumières (jusqu'à 8 par type) atténuées par les objets transparents comme dans le raytracer, ombres exactes des plans, reflets miroir des plans et reflets des autres objets via une carte d'environnement capturée depuis leur centre. *Auto* choisit Qualité sur un GPU dédié et Économe sinon, mais les deux modes peuvent être forcés : un GPU intégré puissant peut tourner en Qualité. Les ombres et cartes de reflets ne sont recalculées que quand la scène change ; les objets hors du champ de la caméra ne sont pas dessinés.
 - **Économie d'énergie** : la fenêtre ne redessine que lorsque quelque chose change, avec la synchronisation verticale activée ; au repos elle ne consomme quasiment rien. Le GPU est détecté au démarrage ; sur un GPU intégré, le viewport reste en mode économe.
-- **Interface** : taille réglable (Auto, 100 à 300 %) dans la barre d'état ou avec `Ctrl +` / `Ctrl -` / `Ctrl 0`, mémorisée dans `editor/bin/editor_settings.ini`. `F1` masque toute l'interface pour ne garder que la vue.
+- **Interface** : taille réglable (Auto, 100 à 300 %) dans la barre d'état ou avec `Ctrl +` / `Ctrl -` / `Ctrl 0`, mémorisée dans `editor_settings.ini`, à côté de l'exécutable. `F1` masque toute l'interface pour ne garder que la vue.
 - **Contrôles de la vue** : glisser pour orbiter, clic droit / molette (ou `Maj` + glisser) pour déplacer, molette pour zoomer, `F` pour cadrer la sélection, `C` pour revenir à la caméra du fichier, `F5` pour lancer le rendu, `Ctrl+S` pour enregistrer.
 
 ## 🔧 Commandes Make
