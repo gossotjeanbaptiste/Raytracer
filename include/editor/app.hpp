@@ -17,6 +17,7 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -152,6 +153,13 @@ struct App {
     MeshCache morphCache;             // used only by the background job
     std::future<SceneView> morphJob;
     int morphSwaps = 0;               // re-meshed deformations swapped in (statistics)
+    // Video export (MP4 / GIF through ffmpeg), in the background. The counters are declared
+    // before the job, which writes them, so that they are destroyed after it.
+    std::atomic<int> videoDone{0};
+    std::atomic<int> videoTotal{0};
+    std::atomic<bool> videoCancel{false};
+    std::string videoFile;
+    std::future<std::string> videoJob; // error message, empty on success
     bool scrubPreview = false;        // the time slider is being dragged
 
     int lastFbWidth = 0, lastFbHeight = 0; // framebuffer size of the previous frame
@@ -299,6 +307,18 @@ struct App {
     float timelineHeight() const;
 
     void timeline();
+
+    // ---------------- Video export (app_video.cpp) ----------------
+
+    // Asks for the file (.mp4 / .gif) and starts the export of the whole animation.
+    void exportVideo();
+    bool exportingVideo() const { return videoJob.valid(); }
+    // Called every frame: reports the end of the export in the status bar.
+    void pollVideoExport();
+    // Stops the export after the current frame (the partial file is removed).
+    void cancelVideoExport() { videoCancel = true; }
+    // The export button of the timeline, or its progress and cancel button.
+    void videoExportControls();
 
     // ---------------- Render tab ----------------
 

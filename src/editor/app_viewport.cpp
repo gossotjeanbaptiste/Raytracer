@@ -163,6 +163,7 @@ void App::frame(int fbWidth, int fbHeight)
     lastFbWidth = fbWidth;
     lastFbHeight = fbHeight;
     advanceAnimation();
+    pollVideoExport();
     updateRenderTexture();
     applyUiScale();
     ImGui_ImplOpenGL3_NewFrame();

@@ -16,3 +16,5 @@ enum class FileDialogResult {
 FileDialogResult openSceneDialog(GLFWwindow *parent, const std::string &currentPath, std::string &chosen);
 // Same for "save as" (asks before overwriting); adds ".cfg" when the name has no extension.
 FileDialogResult saveSceneDialog(GLFWwindow *parent, const std::string &currentPath, std::string &chosen);
+// "Export the video": MP4 or animated GIF; adds ".mp4" when the name has no extension.
+FileDialogResult saveVideoDialog(GLFWwindow *parent, const std::string &suggestedPath, std::string &chosen);

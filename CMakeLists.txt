@@ -102,6 +102,7 @@ target_sources(raytracer PRIVATE
     src/editor/app_inspector.cpp
     src/editor/app_panels.cpp
     src/editor/app_scene.cpp
+    src/editor/app_video.cpp
     src/editor/app_viewport.cpp
     src/editor/filedialog.cpp
     src/editor/gl.cpp
