@@ -2,88 +2,44 @@
 ## EPITECH PROJECT, 2026
 ## Makefile
 ## File description:
-## Compile the project
+## Builds ./raytracer (editor + rendering without a window) with CMake, on Linux and Windows
 ##
 
-# The scene editor is built with CMake (GLFW + Dear ImGui downloaded once).
-# Its executable lands at the root of the repository, next to ./raytracer.
 CMAKE ?= cmake
-EDITOR_RUN = $(CMAKE) --build $(EDITOR_BUILD) --config Release --parallel
 
 ifeq ($(OS),Windows_NT)
-
-# Windows: only the editor (the CLI raytracer uses POSIX sockets, build it with WSL)
-EDITOR_BUILD = editor/build
-
-all: editor
-
-clean: editor_clean
-
-fclean: editor_fclean
-
-re: editor_re
-
+BUILD_DIR = build
 else
-
-PROJECT_NAME = raytracer
-CXX = clang++
-CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -O3 -pthread -MMD -MP
-INCL = -I include/
-SRC = main.cpp $(shell find src -name "*.cpp")
-OBJ = $(SRC:.cpp=.o)
-DEP = $(OBJ:.o=.d)
-EDITOR_BUILD = editor/build-linux
-
-all: $(PROJECT_NAME)
-
-$(PROJECT_NAME): $(OBJ)
-		$(CXX) -o $(PROJECT_NAME) $(OBJ) $(CXXFLAGS)
-
-%.o: %.cpp
-		$(CXX) $(CXXFLAGS) $(INCL) -c $< -o $@
-
-clean:
-		@rm -f $(OBJ) $(DEP)
-
-fclean: clean
-		@rm -f $(PROJECT_NAME)
-		@rm -f output.ppm
-		@rm -f *~ *# coding-style-reports.log
-
-re: fclean all
-
-cs: fclean
-		coding-style . .
-		cat coding-style-reports.log
-		rm -f coding-style-reports.log
-
-debug: CXXFLAGS += -g3 -O0
-debug: re
-
--include $(DEP)
-
+BUILD_DIR = build-linux
 endif
 
-# ---------- Scene editor ----------
-editor_configure:
-		$(CMAKE) -S editor -B $(EDITOR_BUILD)
+BUILD = $(CMAKE) --build $(BUILD_DIR) --config Release --parallel
 
-editor: editor_configure
-		$(EDITOR_RUN) --target raytracer_editor
+all: configure
+		$(BUILD) --target raytracer
 
-editor_tests: editor_configure
-		$(EDITOR_RUN) --target editor_tests editor_roundtrip
-		$(CMAKE) -E chdir scenes ../editor/bin/editor_tests
+# GLFW and Dear ImGui are downloaded into the build directory the first time
+configure:
+		$(CMAKE) -S . -B $(BUILD_DIR) -DRAYTRACER_EDITOR=ON
 
-editor_clean:
-		-$(CMAKE) --build $(EDITOR_BUILD) --config Release --target clean
+# Without the editor (no GLFW / ImGui / OpenGL): for a server or a cluster worker
+cli:
+		$(CMAKE) -S . -B $(BUILD_DIR) -DRAYTRACER_EDITOR=OFF
+		$(BUILD) --target raytracer
 
-editor_fclean:
-		$(CMAKE) -E rm -rf $(EDITOR_BUILD) editor/bin
-		$(CMAKE) -E rm -f raytracer_editor raytracer_editor.exe
+tests: configure
+		$(BUILD) --target editor_tests editor_roundtrip
+		$(CMAKE) -E chdir scenes ../tests/bin/editor_tests
 
-editor_re: editor_configure
-		$(EDITOR_RUN) --target raytracer_editor --clean-first
+clean:
+		-$(CMAKE) --build $(BUILD_DIR) --config Release --target clean
 
-.PHONY: all clean fclean re cs debug editor_configure editor editor_tests \
-		editor_clean editor_fclean editor_re
+# Also removes the downloaded dependencies
+fclean:
+		$(CMAKE) -E rm -rf $(BUILD_DIR) tests/bin
+		$(CMAKE) -E rm -f raytracer raytracer.exe output.ppm
+
+re: configure
+		$(BUILD) --target raytracer --clean-first
+
+.PHONY: all configure cli tests clean fclean re

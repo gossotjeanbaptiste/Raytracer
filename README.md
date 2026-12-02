@@ -25,9 +25,13 @@ Raytracer simule la propagation de la lumière dans une scène 3D en lançant un
 
 ## 🛠️ Prérequis
 
-- **Système d'exploitation** : Linux
-- **Compilateur** : Clang++ (C++17, `-pthread`)
-- **Bibliothèques** : aucune dépendance externe (STL uniquement)
+Un seul programme, `./raytracer`, réunit l'éditeur de scènes et le rendu sans fenêtre.
+
+- **Systèmes** : Linux et Windows
+- **Outils** : CMake 3.20+, un compilateur C++17 (Clang / GCC, ou Visual Studio sous Windows) et GNU Make (sous Windows : `winget install ezwinports.make`)
+- **Bibliothèques** : GLFW et Dear ImGui pour l'éditeur, téléchargées automatiquement à la première compilation ; sous Linux, paquets X11 et OpenGL de développement :
+  `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev`
+- Le rendu en ligne de commande seul n'a aucune dépendance (`make cli`, voir plus bas)
 
 1. **Compiler le projet**
 
@@ -35,19 +39,21 @@ Raytracer simule la propagation de la lumière dans une scène 3D en lançant un
 make
 ```
 
-1. **Lancer un rendu**
+1. **Ouvrir une scène dans l'éditeur, ou la rendre en image**
 
 ```bash
 ./raytracer scenes/demo.cfg
+./raytracer scenes/demo.cfg --output
 ```
 
 ## 🎮 Utilisation
 
 ```bash
-./raytracer <FICHIER_DE_SCENE>
+./raytracer [FICHIER_DE_SCENE]                          # éditeur de scènes
+./raytracer FICHIER_DE_SCENE --output [IMAGE.ppm]       # rendu sans fenêtre (output.ppm par défaut)
 ```
 
-L'image est écrite dans `output.ppm`, dans le dossier courant :
+Avec `--output`, l'image est écrite au format PPM binaire :
 
 ```text
 Image generated: output.ppm (1920x1080)
@@ -58,12 +64,13 @@ En cas d'erreur (fichier introuvable, commande inconnue, paramètre invalide...)
 Animation (lignes `animate:` de la scène, voir plus bas) :
 
 ```bash
-./raytracer scenes/animation.cfg --time 1.5          # une image à t = 1,5 s
-./raytracer scenes/animation.cfg --animate [DOSSIER] # toutes les images dans frames/ (ou DOSSIER)
+./raytracer scenes/animation.cfg --output --time 1.5   # une image à t = 1,5 s
+./raytracer scenes/animation.cfg --animate [DOSSIER]   # toutes les images dans frames/ (ou DOSSIER)
 ffmpeg -framerate 24 -i frames/frame_%04d.ppm -c:v libx264 -pix_fmt yuv420p animation.mp4
+./raytracer scenes/animation.cfg --time 1.5 --play     # l'éditeur, à t = 1,5 s, en lecture
 ```
 
-Sans option, une scène animée est rendue à t = 0 (animations au repos) : `./raytracer SCENE` se comporte exactement comme avant.
+Sans `--time`, une scène animée est rendue à t = 0 (animations au repos).
 
 Pour afficher l'aide (code de sortie `0`) :
 
@@ -78,15 +85,20 @@ Le dossier [scenes/](scenes/) regroupe des exemples prêts à l'emploi (primitiv
 
 ```text
 Raytracer/
-├── main.cpp                # Point d'entrée : arguments, écriture du PPM
+├── main.cpp                 # Point d'entrée : éditeur, ou rendu sans fenêtre (--output, --animate, --worker)
+├── CMakeLists.txt           # Compilation (appelée par le Makefile)
 ├── include/                 # Fichiers d'en-tête
+│   ├── editor/              # Éditeur : document .cfg, vue GPU, application (App), gizmo...
 │   ├── lights/              # ILight, AmbientLight, DirectionalLight, PointLight, AmbientOcclusion, Phong
 │   ├── materials/           # Material, MaterialPrimitive, textures (damier, Perlin, image), Image (PPM)
 │   ├── network/             # Socket (POSIX), Cluster (maître / workers)
 │   ├── primitives/          # IPrimitive, Sphere, Plane, Cone, Cylinder, Torus, Tanglecube, Mobius, Mandelbulb, Group (BVH), Transform...
 │   └── utility/             # Camera, Ray, Scene, SceneParser, Factory, ObjLoader, multithreading
 │       └── math/            # Point3D, Vector3D, Vector4D, Matrix4
-├── src/                     # Implémentations (miroir de include/)
+├── src/                     # Implémentations (miroir de include/), cli.cpp : rendu sans fenêtre
+│   └── editor/              # app_*.cpp : une partie de l'interface par fichier, viewport*.cpp : rendu OpenGL
+├── tests/                   # Tests de l'éditeur (make tests)
+├── resources/               # Icône du programme sous Windows
 ├── scenes/                  # Fichiers de scène d'exemple (.cfg)
 │   ├── assets/              # Textures / normal maps (.ppm) et modèles (.obj) des démos
 │   └── parts/               # Morceaux de scène faits pour être importés (include:)
@@ -167,26 +179,15 @@ Sur chaque machine qui aide, depuis la racine du dépôt :
 
 Dans la scène rendue par la machine principale, une ligne par worker : `cluster: 192.168.1.20 4242`. La machine principale envoie la scène aux workers, puis distribue des blocs de 8 lignes depuis une file commune ; elle rend aussi des blocs elle-même. Un worker injoignable est ignoré (avertissement), et le bloc d'un worker qui tombe en cours de route est remis dans la file : l'image est toujours complète. Les fichiers utilisés par la scène (`include:`, `obj:`, textures) doivent exister aux mêmes chemins relatifs sur les workers. Exemple : [scenes/cluster_demo.cfg](scenes/cluster_demo.cfg).
 
-Pour mesurer le gain du partitionnement de l'espace : `RAYTRACER_NO_BVH=1 ./raytracer scene.cfg` désactive le BVH (le temps de rendu est affiché à la fin).
+Pour mesurer le gain du partitionnement de l'espace : `RAYTRACER_NO_BVH=1 ./raytracer scene.cfg --output` désactive le BVH (le temps de rendu est affiché à la fin).
 
 ## 🖌️ Éditeur de scènes
 
-Un éditeur graphique (GLFW + Dear ImGui + OpenGL 3.3) est dans [editor/](editor/). Le viewport est **rasterisé par le GPU**, ce qui coûte très peu même sur un GPU intégré ; le raytracer, lui, tourne sur le CPU et seulement à la demande.
-
-Il se compile avec le même Makefile, sous Windows comme sous Linux (il faut CMake ; GLFW et ImGui sont téléchargés la première fois). L'exécutable est créé à la racine, à côté de `./raytracer` :
+`./raytracer` sans option ouvre l'éditeur graphique (GLFW + Dear ImGui + OpenGL 3.3), dont les sources sont dans [src/editor/](src/editor/). Le viewport est **rasterisé par le GPU**, ce qui coûte très peu même sur un GPU intégré ; le raytracer, lui, tourne sur le CPU et seulement à la demande.
 
 ```bash
-make editor                          # compile ./raytracer_editor (raytracer_editor.exe sous Windows)
-./raytracer_editor scenes/epic.cfg   # ou glisser un .cfg sur la fenêtre
-make editor_tests                    # compile et lance les tests de l'éditeur
-make editor_re                       # recompile l'éditeur
-make editor_clean                    # supprime les fichiers compilés de l'éditeur
-make editor_fclean                   # supprime aussi l'exécutable et les dépendances téléchargées
+./raytracer scenes/epic.cfg   # ou glisser un .cfg sur la fenêtre
 ```
-
-- **Windows** : il faut GNU Make (`winget install ezwinports.make`) et Visual Studio (C++). `make`, `make re`, `make clean` et `make fclean` y agissent sur l'éditeur, puisque le raytracer en ligne de commande se compile sous Linux / WSL.
-- **Linux** : paquets X11 et OpenGL de développement, par exemple `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev`.
-- Sans `make`, les commandes CMake équivalentes sont `cmake -S editor -B editor/build` puis `cmake --build editor/build --config Release`.
 
 - **Viewport** : mêmes positions, transformations, couleurs et éclairage que le raytracer (sans ombres ni reflets), avec les textures (damier, Perlin, images, normal maps) et un maillage du tanglecube et de la Mandelbulb.
 - **Sélection** : clic dans la vue ou dans la liste de gauche.
@@ -194,7 +195,7 @@ make editor_fclean                   # supprime aussi l'exécutable et les dépe
 - **Inspecteur** : tous les paramètres de l'objet sélectionné (position, rayon, couleur...), ses lignes `transform:`, `animate:` et `material:` (ajout, suppression, type, valeurs, fichier de texture), la caméra (« Prendre la vue actuelle »).
 - **Animation** : une barre de lecture apparaît en bas de la vue dès que la scène contient des lignes `animate:` (lecture / pause avec `Espace`, Stop pour revenir à t = 0, curseur de temps, vitesse, boucle). Pendant la lecture, seules des matrices de mouvement sont envoyées au GPU (≈ 2 ms par image sur un GPU intégré) ; une Mandelbulb qui se déforme est remaillée en arrière-plan, en résolution réduite. En mode Qualité, les ombres suivent les objets, les reflets sont mis à jour à la pause. Le gizmo modifie la position de repos : il n'est affiché qu'à t = 0 pour un objet animé. L'onglet Rendu raytrace l'instant affiché.
 - **Scène** : ajouter (toutes les primitives, lumières, groupe), dupliquer (`Ctrl+D`), supprimer (`Suppr`), annuler / rétablir (`Ctrl+Z` / `Ctrl+Y`). Chaque modification est vérifiée par le parser du raytracer ; une erreur s'affiche en rouge.
-- **Rendu** (onglet) : raytracing progressif sur le CPU (aperçu en basse résolution puis image finale), avec la caméra du fichier ou la vue actuelle, un nombre de threads réglable (4 par défaut), pause quand la fenêtre n'est pas active, affichage dans la vue, export en PPM. Avec la caméra du fichier à 100 % de résolution, l'image finale est identique, octet par octet, à celle de `./raytracer`.
+- **Rendu** (onglet) : raytracing progressif sur le CPU (aperçu en basse résolution puis image finale), avec la caméra du fichier ou la vue actuelle, un nombre de threads réglable (4 par défaut), pause quand la fenêtre n'est pas active, affichage dans la vue, export en PPM. Avec la caméra du fichier à 100 % de résolution, l'image finale est identique, octet par octet, à celle de `./raytracer SCENE --output`.
 - **Fichiers** : « Ouvrir... » affiche la fenêtre de choix de fichier du système (zenity ou kdialog sous Linux), on peut aussi taper le chemin puis Entrée ou glisser un `.cfg` sur la fenêtre ; « Recharger » relit le fichier depuis le disque. Le `.cfg` est lu et réécrit à l'identique ; seules les lignes modifiées changent, et les commentaires sont conservés. Une confirmation est demandée avant de perdre des modifications.
 - **Rendu de la vue** (barre d'état) : *Économe* (pas d'ombres ni de reflets) ou *Qualité* : anticrénelage MSAA 4x, ombres de toutes les lumières (jusqu'à 8 par type) atténuées par les objets transparents comme dans le raytracer, ombres exactes des plans, reflets miroir des plans et reflets des autres objets via une carte d'environnement capturée depuis leur centre. *Auto* choisit Qualité sur un GPU dédié et Économe sinon, mais les deux modes peuvent être forcés : un GPU intégré puissant peut tourner en Qualité. Les ombres et cartes de reflets ne sont recalculées que quand la scène change ; les objets hors du champ de la caméra ne sont pas dessinés.
 - **Économie d'énergie** : la fenêtre ne redessine que lorsque quelque chose change, avec la synchronisation verticale activée ; au repos elle ne consomme quasiment rien. Le GPU est détecté au démarrage ; sur un GPU intégré, le viewport reste en mode économe.
@@ -203,12 +204,15 @@ make editor_fclean                   # supprime aussi l'exécutable et les dépe
 
 ## 🔧 Commandes Make
 
-- `make` : Compiler le projet
+Le Makefile appelle CMake, sous Linux comme sous Windows (dossier de compilation `build-linux/` ou `build/`).
+
+- `make` : Compiler `./raytracer` (éditeur + rendu sans fenêtre)
+- `make cli` : Compiler sans l'éditeur (aucune dépendance), pour un serveur ou un worker du cluster ; `./raytracer SCENE` écrit alors directement `output.ppm`
+- `make tests` : Compiler et lancer les tests de l'éditeur
 - `make re` : Recompiler entièrement
-- `make clean` : Nettoyer les fichiers objets
-- `make fclean` : Nettoyage complet
-- `make cs` : Vérifier le style de codage (coding style Epitech)
-- `make debug` : Recompiler avec les symboles de debug (`-g3 -O0`)
+- `make clean` : Nettoyer les fichiers compilés
+- `make fclean` : Nettoyage complet (programme, dossier de compilation et dépendances téléchargées)
+- Sans `make` : `cmake -S . -B build` puis `cmake --build build --config Release`
 
 ## 🧠 Architecture
 

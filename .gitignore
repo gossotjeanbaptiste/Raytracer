@@ -84,10 +84,8 @@ Testing/
 # OBJ models used by the demo scenes (not compiled object files)
 !scenes/assets/*.obj
 
-# Scene editor build output
-editor/build/
-editor/bin/
-editor/build-linux/
-raytracer_editor
+# Build output (CMake), tests, editor settings
+build-linux/
+tests/bin/
 editor_settings.ini
 imgui.ini
