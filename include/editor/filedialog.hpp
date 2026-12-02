@@ -14,3 +14,5 @@ enum class FileDialogResult {
 // Blocks until it is closed. The chosen path is relative to the working directory when the
 // file is inside it, absolute otherwise, in UTF-8.
 FileDialogResult openSceneDialog(GLFWwindow *parent, const std::string &currentPath, std::string &chosen);
+// Same for "save as" (asks before overwriting); adds ".cfg" when the name has no extension.
+FileDialogResult saveSceneDialog(GLFWwindow *parent, const std::string &currentPath, std::string &chosen);

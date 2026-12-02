@@ -264,7 +264,8 @@ void App::redo()
 
 void App::updateTitle()
 {
-    std::string title = "Raytracer - éditeur - " + (doc.path.empty() ? std::string("(aucune scène)") : doc.path);
+    std::string name = doc.untitled ? std::string("(nouvelle scène)") : doc.path;
+    std::string title = "Raytracer - éditeur - " + (doc.path.empty() ? std::string("(aucune scène)") : name);
     if (dirty)
         title += " *";
     glfwSetWindowTitle(window, title.c_str());
@@ -331,6 +332,14 @@ bool App::open(const std::string &path)
         messageIsError = true;
         return false;
     }
+    std::string status = std::string(reloading ? "Scène rechargée" : "Scène chargée");
+    adopt(std::move(loaded), status);
+    std::snprintf(pathBuffer, sizeof(pathBuffer), "%s", path.c_str());
+    return true;
+}
+
+void App::adopt(Document &&loaded, const std::string &status)
+{
     renderer.cancel();
     doc = std::move(loaded);
     cache.clear();
@@ -345,24 +354,26 @@ bool App::open(const std::string &path)
     rebuild();
     validate();
     resetCamera();
-    std::snprintf(pathBuffer, sizeof(pathBuffer), "%s", path.c_str());
     char clock[16] = "";
     std::time_t t = std::time(nullptr);
     std::strftime(clock, sizeof(clock), "%H:%M:%S", std::localtime(&t));
-    message = std::string(reloading ? "Scène rechargée" : "Scène chargée") + " (" + clock + ") : " + std::to_string(view.items.size()) + " objets, " + std::to_string(view.triangleCount) + " triangles";
+    message = status + " (" + clock + ") : " + std::to_string(view.items.size()) + " objets, " + std::to_string(view.triangleCount) + " triangles";
     for (const std::string &w : view.warnings)
         message += "\nAvertissement : " + w;
     messageIsError = false;
     showRender = false;
     renderPixels.clear();
     updateTitle();
-    return true;
 }
 
 bool App::save()
 {
     if (doc.path.empty())
         return false;
+    if (doc.untitled) {
+        saveAsRequested = true; // never saved: a file name is needed first
+        return false;
+    }
     std::string error;
     if (doc.save(doc.path, error)) {
         dirty = false;
@@ -384,6 +395,123 @@ void App::requestOpen(const std::string &path, Confirm kind)
     } else {
         pendingOpen = path;
     }
+}
+
+void App::requestNew()
+{
+    if (dirty)
+        confirm = Confirm::New;
+    else
+        pendingNew = true;
+}
+
+void App::newScene()
+{
+    // Relative paths (textures, .obj) are resolved from the working directory until the first save
+    std::error_code ec;
+    std::filesystem::path base = std::filesystem::current_path(ec) / "nouvelle_scene.cfg";
+    adopt(Document::createNew(base.u8string()), "Nouvelle scène");
+    pathBuffer[0] = '\0';
+    message += "\nAjoutez des objets avec « Ajouter... », puis « Enregistrer » pour choisir le fichier.";
+}
+
+void App::requestSave()
+{
+    if (doc.untitled)
+        saveAsRequested = true;
+    else
+        save();
+}
+
+// The nodes read from the old file now belong to the new one (relative paths follow it)
+static void retarget(std::vector<Node> &nodes, const std::string &from, const std::string &to)
+{
+    for (Node &n : nodes) {
+        if (n.readOnly)
+            continue;
+        if (n.sourceFile == from)
+            n.sourceFile = to;
+        retarget(n.children, from, to);
+    }
+}
+
+bool App::saveAs(const std::string &target)
+{
+    std::string error;
+    if (!doc.save(target, error)) {
+        message = "Échec de l'enregistrement de " + target + " :\n" + error;
+        messageIsError = true;
+        return false;
+    }
+    retarget(doc.roots, doc.path, target);
+    doc.path = target;
+    doc.untitled = false;
+    dirty = false;
+    std::snprintf(pathBuffer, sizeof(pathBuffer), "%s", target.c_str());
+    rebuild();
+    validate();
+    message = "Enregistré : " + target;
+    messageIsError = false;
+    updateTitle();
+    return true;
+}
+
+void App::proceed(Confirm kind, const std::string &target)
+{
+    if (kind == Confirm::Quit)
+        glfwSetWindowShouldClose(window, GLFW_TRUE);
+    else if (kind == Confirm::New)
+        pendingNew = true;
+    else if (kind != Confirm::None)
+        pendingOpen = target;
+}
+
+bool App::handleFileRequests()
+{
+    bool happened = false;
+    if (browseRequested) {
+        browseRequested = false;
+        happened = true;
+        std::string chosen;
+        FileDialogResult result = openSceneDialog(window, doc.path, chosen);
+        if (result == FileDialogResult::Picked) {
+            requestOpen(chosen, Confirm::Open);
+        } else if (result == FileDialogResult::Unavailable) {
+            message = "Pas de fenêtre de choix de fichier (installer zenity ou kdialog) : "
+                      "tapez le chemin du .cfg puis Entrée.";
+            messageIsError = true;
+        }
+    }
+    if (saveAsRequested) {
+        saveAsRequested = false;
+        happened = true;
+        std::string chosen;
+        FileDialogResult result = saveSceneDialog(window, doc.path, chosen);
+        if (result == FileDialogResult::Unavailable && pathBuffer[0] != '\0') {
+            chosen = pathBuffer; // no dialog: the name typed in the "Fichier" field
+            result = FileDialogResult::Picked;
+        }
+        if (result == FileDialogResult::Picked && saveAs(chosen))
+            proceed(afterSaveAs, afterSaveAsTarget);
+        else if (result == FileDialogResult::Unavailable) {
+            message = "Pas de fenêtre de choix de fichier (installer zenity ou kdialog) : "
+                      "tapez le chemin du fichier dans le champ « Fichier », puis « Enregistrer sous... ».";
+            messageIsError = true;
+        }
+        afterSaveAs = Confirm::None;
+    }
+    if (pendingNew) {
+        pendingNew = false;
+        happened = true;
+        newScene();
+    }
+    if (!pendingOpen.empty()) {
+        std::string path = pendingOpen;
+        pendingOpen.clear();
+        happened = true;
+        open(path);
+    }
+    return happened;
 }
 
 Node *App::selectedNode()

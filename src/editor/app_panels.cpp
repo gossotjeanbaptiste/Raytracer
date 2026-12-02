@@ -198,22 +198,27 @@ void App::confirmPopup()
         ImGui::OpenPopup("Modifications non enregistrées");
     if (ImGui::BeginPopupModal("Modifications non enregistrées", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text("La scène a été modifiée. Enregistrer avant de continuer ?");
-        auto proceed = [&]() {
-            if (confirm == Confirm::Quit)
-                glfwSetWindowShouldClose(window, GLFW_TRUE);
-            else
-                pendingOpen = confirmTarget;
+        auto carryOn = [&]() {
+            proceed(confirm, confirmTarget);
             confirm = Confirm::None;
             ImGui::CloseCurrentPopup();
         };
         if (ImGui::Button("Enregistrer")) {
-            if (save())
-                proceed();
+            if (doc.untitled) {
+                // A new scene needs a file name: the action waits for the "save as" dialog
+                afterSaveAs = confirm;
+                afterSaveAsTarget = confirmTarget;
+                saveAsRequested = true;
+                confirm = Confirm::None;
+                ImGui::CloseCurrentPopup();
+            } else if (save()) {
+                carryOn();
+            }
         }
         ImGui::SameLine();
         if (ImGui::Button("Ne pas enregistrer")) {
             dirty = false;
-            proceed();
+            carryOn();
         }
         ImGui::SameLine();
         if (ImGui::Button("Annuler")) {
