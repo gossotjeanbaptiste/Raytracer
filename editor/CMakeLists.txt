@@ -60,7 +60,7 @@ add_library(editor_document STATIC src/document.cpp src/editing.cpp src/scenevie
 target_include_directories(editor_document PUBLIC include)
 target_link_libraries(editor_document PUBLIC raytracer_core)
 
-add_executable(raytracer_editor src/main.cpp src/gl.cpp src/viewport.cpp)
+add_executable(raytracer_editor src/main.cpp src/gl.cpp src/viewport.cpp src/filedialog.cpp)
 target_link_libraries(raytracer_editor PRIVATE editor_document imgui)
 
 add_executable(editor_roundtrip tests/roundtrip.cpp)
@@ -84,6 +84,7 @@ endforeach()
 if(WIN32)
     # Icon of the executable in the explorer (resources/logo.ico, made from logo.svg)
     target_sources(raytracer_editor PRIVATE resources/editor.rc)
+    target_link_libraries(raytracer_editor PRIVATE comdlg32)
     # Windows application with a console kept for messages
     set_target_properties(raytracer_editor PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY ${ROOT})
 endif()

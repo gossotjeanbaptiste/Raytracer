@@ -1,0 +1,108 @@
+#include "editor/filedialog.hpp"
+#include <filesystem>
+#include <system_error>
+
+#ifdef _WIN32
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #include <windows.h>
+    #include <commdlg.h>
+    #define GLFW_EXPOSE_NATIVE_WIN32
+    #include <GLFW/glfw3.h>
+    #include <GLFW/glfw3native.h>
+#else
+    #include <cstdio>
+    #include <sys/wait.h>
+#endif
+
+namespace {
+
+// Shorter path for the text field: relative to the working directory when the file is inside it
+std::string displayPath(const std::filesystem::path &file)
+{
+    std::error_code ec;
+    std::filesystem::path cwd = std::filesystem::current_path(ec);
+    if (!ec) {
+        std::filesystem::path rel = std::filesystem::relative(file, cwd, ec);
+        if (!ec && !rel.empty() && rel.native()[0] != '.')
+            return rel.u8string();
+    }
+    return file.u8string();
+}
+
+} // namespace
+
+#ifdef _WIN32
+
+FileDialogResult openSceneDialog(GLFWwindow *parent, const std::string &currentPath, std::string &chosen)
+{
+    wchar_t file[4096] = L"";
+    std::wstring initialDir;
+    if (!currentPath.empty()) {
+        std::error_code ec;
+        std::filesystem::path dir = std::filesystem::absolute(std::filesystem::u8path(currentPath), ec).parent_path();
+        if (!ec && std::filesystem::is_directory(dir, ec))
+            initialDir = dir.wstring();
+    }
+    OPENFILENAMEW ofn = {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = parent ? glfwGetWin32Window(parent) : nullptr;
+    ofn.lpstrFilter = L"Scènes (*.cfg)\0*.cfg\0Tous les fichiers\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = DWORD(sizeof(file) / sizeof(file[0]));
+    ofn.lpstrInitialDir = initialDir.empty() ? nullptr : initialDir.c_str();
+    ofn.lpstrTitle = L"Ouvrir une scène";
+    // NOCHANGEDIR: relative paths of the scenes (textures, .obj, include:) keep their meaning
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    if (!GetOpenFileNameW(&ofn))
+        return FileDialogResult::Cancelled;
+    chosen = displayPath(std::filesystem::path(file));
+    return FileDialogResult::Picked;
+}
+
+#else
+
+namespace {
+
+// Runs a dialog command; false when the program is missing, empty result when cancelled
+bool runDialog(const char *command, std::string &out, bool &found)
+{
+    FILE *pipe = popen(command, "r");
+    if (!pipe)
+        return false;
+    char buffer[4096];
+    out.clear();
+    while (std::fgets(buffer, sizeof(buffer), pipe))
+        out += buffer;
+    int status = pclose(pipe);
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r'))
+        out.pop_back();
+    // the shell answers 127 when the program does not exist
+    found = !(WIFEXITED(status) && WEXITSTATUS(status) == 127);
+    return true;
+}
+
+} // namespace
+
+FileDialogResult openSceneDialog(GLFWwindow *, const std::string &, std::string &chosen)
+{
+    const char *commands[] = {
+        "zenity --file-selection --title='Ouvrir une scène' --file-filter='Scènes (*.cfg) | *.cfg' "
+        "--file-filter='Tous les fichiers | *' 2>/dev/null",
+        "kdialog --title 'Ouvrir une scène' --getopenfilename . 'Scènes (*.cfg)' 2>/dev/null",
+    };
+    for (const char *command : commands) {
+        std::string out;
+        bool found = false;
+        if (!runDialog(command, out, found) || !found)
+            continue;
+        if (out.empty())
+            return FileDialogResult::Cancelled;
+        chosen = displayPath(std::filesystem::u8path(out));
+        return FileDialogResult::Picked;
+    }
+    return FileDialogResult::Unavailable;
+}
+
+#endif
