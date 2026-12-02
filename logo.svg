@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Raytracer</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1026"/>
+      <stop offset="1" stop-color="#1c1f4d"/>
+    </linearGradient>
+    <radialGradient id="sphere" cx="0.5" cy="0.5" r="0.5" fx="0.33" fy="0.3">
+      <stop offset="0" stop-color="#fff1cf"/>
+      <stop offset="0.25" stop-color="#ffb066"/>
+      <stop offset="0.6" stop-color="#e2493f"/>
+      <stop offset="0.9" stop-color="#5b1550"/>
+      <stop offset="1" stop-color="#2a0d3a"/>
+    </radialGradient>
+    <radialGradient id="light" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.3" stop-color="#ffe9a8"/>
+      <stop offset="1" stop-color="#ffd25e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#000" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="frame"><rect width="512" height="512" rx="96"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+
+    <!-- floor: perspective checkerboard lines -->
+    <g stroke="#6ea8ff" stroke-opacity="0.12" stroke-width="2">
+      <line x1="0" y1="400" x2="512" y2="400"/>
+      <line x1="0" y1="430" x2="512" y2="430"/>
+      <line x1="0" y1="470" x2="512" y2="470"/>
+      <line x1="256" y1="400" x2="256" y2="512"/>
+      <line x1="170" y1="400" x2="80" y2="512"/>
+      <line x1="342" y1="400" x2="432" y2="512"/>
+      <line x1="84" y1="400" x2="-96" y2="512"/>
+      <line x1="428" y1="400" x2="608" y2="512"/>
+    </g>
+
+    <!-- shadow under the sphere -->
+    <ellipse cx="335" cy="402" rx="120" ry="20" fill="url(#shadow)"/>
+
+    <!-- image plane: a grid of pixels -->
+    <g transform="translate(108 182) skewY(-12)">
+      <rect width="48" height="128" fill="#6ea8ff" fill-opacity="0.08"/>
+      <g stroke="#6ea8ff" stroke-opacity="0.55" stroke-width="2" fill="none">
+        <rect width="48" height="128"/>
+        <line x1="16" y1="0" x2="16" y2="128"/>
+        <line x1="32" y1="0" x2="32" y2="128"/>
+        <line x1="0" y1="32" x2="48" y2="32"/>
+        <line x1="0" y1="64" x2="48" y2="64"/>
+        <line x1="0" y1="96" x2="48" y2="96"/>
+      </g>
+      <rect x="16" y="64" width="16" height="32" fill="#ffb066" fill-opacity="0.9"/>
+    </g>
+
+    <!-- camera eye -->
+    <circle cx="62" cy="272" r="9" fill="#cfe4ff"/>
+    <circle cx="62" cy="272" r="16" fill="none" stroke="#cfe4ff" stroke-opacity="0.35" stroke-width="2"/>
+
+    <!-- sphere -->
+    <circle cx="320" cy="290" r="105" fill="url(#sphere)"/>
+    <ellipse cx="286" cy="246" rx="22" ry="14" fill="#fff" fill-opacity="0.75" transform="rotate(-30 286 246)"/>
+
+    <!-- primary ray: eye -> pixel -> sphere -->
+    <g filter="url(#glow)" stroke-linecap="round">
+      <line x1="62" y1="272" x2="225" y2="245" stroke="#8fd8ff" stroke-width="5"/>
+      <!-- reflected / shadow ray towards the light -->
+      <line x1="225" y1="245" x2="156" y2="126" stroke="#ffe08a" stroke-width="5" stroke-dasharray="2 12"/>
+      <circle cx="225" cy="245" r="6" fill="#fff"/>
+    </g>
+
+    <!-- light source -->
+    <circle cx="148" cy="112" r="34" fill="url(#light)"/>
+    <circle cx="148" cy="112" r="9" fill="#fff"/>
+  </g>
+</svg>

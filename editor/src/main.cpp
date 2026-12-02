@@ -9,6 +9,7 @@
 #include "editor/document.hpp"
 #include "editor/editing.hpp"
 #include "editor/gl.hpp"
+#include "editor/icon.hpp"
 #include "editor/orbitcamera.hpp"
 #include "editor/renderjob.hpp"
 #include "editor/sceneview.hpp"
@@ -2089,6 +2090,10 @@ int main(int argc, char **argv)
         glfwTerminate();
         return 84;
     }
+    GLFWimage icons[3];
+    for (int i = 0; i < 3; ++i)
+        icons[i] = {EditorIcon::SIZES[i], EditorIcon::SIZES[i], const_cast<unsigned char *>(EditorIcon::PIXELS[i])};
+    glfwSetWindowIcon(app.window, 3, icons); // title bar and taskbar (logo.svg)
     glfwMakeContextCurrent(app.window);
     glfwSwapInterval(1); // vsync: never more than the screen refresh rate
     std::string error;

@@ -1,3 +1,5 @@
+<p align="center"><img src="logo.svg" alt="Logo du Raytracer" width="180"></p>
+
 # Raytracer 🌌
 
 Un moteur de lancer de rayons (*raytracing*) en C++. Il génère des images "photoréalistes" à partir de scènes décrites en texte, avec gestion des transformations, de la transparence et un rendu accéléré par multithreading.
