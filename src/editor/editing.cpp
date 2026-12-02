@@ -214,7 +214,7 @@ std::vector<Field> Editor::fieldsFromUsage(const std::string &usage)
             f.max = a == "iterations" ? 64.0 : (a == "samples" ? 256.0 : 16384.0);
             f.speed = 0.2;
         } else if (a == "power") {
-            f.min = 2.0;
+            f.min = 1.0;
             f.max = 16.0;
             f.speed = 0.02;
         } else {
