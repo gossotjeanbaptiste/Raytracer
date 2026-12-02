@@ -1,9 +1,11 @@
 # Raytracer scene editor (GLFW + Dear ImGui + OpenGL 3.3).
 #
+#   make editor                  (from the repository root, calls the two commands below)
 #   cmake -S editor -B editor/build
 #   cmake --build editor/build --config Release
-#   editor/bin/raytracer_editor scenes/epic.cfg
+#   ./raytracer_editor scenes/epic.cfg
 #
+# The editor executable is written at the repository root, the tests in editor/bin.
 # The command-line raytracer is still built by the Makefile at the repository root.
 cmake_minimum_required(VERSION 3.20)
 project(raytracer_editor LANGUAGES C CXX)
@@ -25,6 +27,7 @@ set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE) # X11 only on Linux: fewer packages, XWayland runs it
 FetchContent_Declare(glfw
     URL https://github.com/glfw/glfw/releases/download/3.4/glfw-3.4.zip
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
@@ -74,6 +77,9 @@ foreach(target raytracer_core editor_document raytracer_editor editor_roundtrip 
     else()
         target_compile_options(${target} PRIVATE -Wall -Wextra)
     endif()
+endforeach()
+foreach(cfg "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
+    set_target_properties(raytracer_editor PROPERTIES RUNTIME_OUTPUT_DIRECTORY${cfg} ${ROOT})
 endforeach()
 if(WIN32)
     # Windows application with a console kept for messages

@@ -87,4 +87,7 @@ Testing/
 # Scene editor build output
 editor/build/
 editor/bin/
+editor/build-linux/
+raytracer_editor
+editor_settings.ini
 imgui.ini
