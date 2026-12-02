@@ -82,6 +82,8 @@ foreach(cfg "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
     set_target_properties(raytracer_editor PROPERTIES RUNTIME_OUTPUT_DIRECTORY${cfg} ${ROOT})
 endforeach()
 if(WIN32)
+    # Icon of the executable in the explorer (resources/logo.ico, made from logo.svg)
+    target_sources(raytracer_editor PRIVATE resources/editor.rc)
     # Windows application with a console kept for messages
     set_target_properties(raytracer_editor PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY ${ROOT})
 endif()

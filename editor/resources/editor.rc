@@ -1,0 +1,2 @@
+// Windows resources of the editor: the icon of the executable (also used by GLFW for the window).
+GLFW_ICON ICON "logo.ico"
