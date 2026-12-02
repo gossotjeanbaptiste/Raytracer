@@ -114,8 +114,10 @@ void App::handleViewportInput()
             startRender();
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D))
             duplicateSelected();
-        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S))
-            save();
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S) && !doc.path.empty())
+            io.KeyShift ? void(saveAsRequested = true) : requestSave();
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N))
+            requestNew();
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z))
             io.KeyShift ? redo() : undo();
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y))

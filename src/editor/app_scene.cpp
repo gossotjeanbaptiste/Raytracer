@@ -102,20 +102,33 @@ void App::leftPanel(float height)
     bool enter = ImGui::InputText("##path", pathBuffer, sizeof(pathBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
     if (enter)
         requestOpen(pathBuffer, Confirm::Open);
+    if (ImGui::Button("Nouveau"))
+        requestNew();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Créer une scène (caméra, lumières et sol), Ctrl+N");
+    ImGui::SameLine();
     if (ImGui::Button("Ouvrir..."))
         browseRequested = true;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Choisir un fichier .cfg (ou taper son chemin ci-dessus puis Entrée)");
     ImGui::SameLine();
-    ImGui::BeginDisabled(doc.path.empty());
+    ImGui::BeginDisabled(doc.path.empty() || doc.untitled);
     if (ImGui::Button("Recharger"))
         requestOpen(doc.path, Confirm::Reload);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Relire le fichier depuis le disque (après une modification dans un autre éditeur)");
-    ImGui::SameLine();
+    ImGui::BeginDisabled(doc.path.empty());
     if (ImGui::Button(dirty ? "Enregistrer *" : "Enregistrer"))
-        save();
+        requestSave();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Ctrl+S");
+    ImGui::SameLine();
+    if (ImGui::Button("Enregistrer sous..."))
+        saveAsRequested = true;
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Enregistrer dans un autre fichier, Ctrl+Maj+S");
+    ImGui::EndDisabled();
     if (!message.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, messageIsError ? ImVec4(1.0f, 0.45f, 0.4f, 1.0f) : ImVec4(0.6f, 0.85f, 0.6f, 1.0f));
         ImGui::TextWrapped("%s", message.c_str());

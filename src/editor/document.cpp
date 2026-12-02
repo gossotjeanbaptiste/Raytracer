@@ -313,6 +313,11 @@ bool Document::load(const std::string &path, Document &doc, std::string &error)
         error = "cannot open '" + path + "'";
         return false;
     }
+    return fromText(text, path, doc, error);
+}
+
+bool Document::fromText(const std::string &text, const std::string &path, Document &doc, std::string &error)
+{
     if (!validateSceneText(text, path, error))
         return false;
     Document result;
@@ -323,6 +328,29 @@ bool Document::load(const std::string &path, Document &doc, std::string &error)
     parser.parse(text, result.roots, result.trailingComments);
     doc = std::move(result);
     return true;
+}
+
+// A camera, light from the sky and a ground: objects are added from the editor.
+static const char *const NEW_SCENE_TEXT =
+    "# New scene\n"
+    "camera: 0 2 -8 60 1920 1080 10 0 0\n"
+    "antialiasing: 2\n"
+    "background: 30 32 45\n"
+    "\n"
+    "ambient: 0.25 255 255 255\n"
+    "directional: -0.5 -1 0.6 0.75 255 245 230\n"
+    "\n"
+    "material: chessboard 60 60 70 200 200 210 1\n"
+    "plane: 0 0 0 0 1 0 255 255 255\n";
+
+Document Document::createNew(const std::string &basePath)
+{
+    Document doc;
+    std::string error;
+    fromText(NEW_SCENE_TEXT, basePath, doc, error);
+    doc.path = basePath;
+    doc.untitled = true;
+    return doc;
 }
 
 std::string Document::serialize() const

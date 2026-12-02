@@ -11,6 +11,7 @@
     #define GLFW_EXPOSE_NATIVE_WIN32
     #include <GLFW/glfw3.h>
     #include <GLFW/glfw3native.h>
+    #include <cwchar>
 #else
     #include <cstdio>
     #include <sys/wait.h>
@@ -31,19 +32,32 @@ std::string displayPath(const std::filesystem::path &file)
     return file.u8string();
 }
 
+// A dialog that saves always produces a .cfg file
+std::string withSceneExtension(std::string path)
+{
+    if (std::filesystem::u8path(path).extension().empty())
+        path += ".cfg";
+    return path;
+}
+
 } // namespace
 
 #ifdef _WIN32
 
-FileDialogResult openSceneDialog(GLFWwindow *parent, const std::string &currentPath, std::string &chosen)
+namespace {
+
+// Shared by the open and save dialogs of Windows.
+FileDialogResult runDialog(GLFWwindow *parent, const std::string &currentPath, bool save, std::string &chosen)
 {
     wchar_t file[4096] = L"";
     std::wstring initialDir;
     if (!currentPath.empty()) {
         std::error_code ec;
-        std::filesystem::path dir = std::filesystem::absolute(std::filesystem::u8path(currentPath), ec).parent_path();
-        if (!ec && std::filesystem::is_directory(dir, ec))
-            initialDir = dir.wstring();
+        std::filesystem::path current = std::filesystem::absolute(std::filesystem::u8path(currentPath), ec);
+        if (!ec && std::filesystem::is_directory(current.parent_path(), ec))
+            initialDir = current.parent_path().wstring();
+        if (save) // proposes the current file name
+            std::wcsncpy(file, current.filename().wstring().c_str(), sizeof(file) / sizeof(file[0]) - 1);
     }
     OPENFILENAMEW ofn = {};
     ofn.lStructSize = sizeof(ofn);
@@ -52,13 +66,37 @@ FileDialogResult openSceneDialog(GLFWwindow *parent, const std::string &currentP
     ofn.lpstrFile = file;
     ofn.nMaxFile = DWORD(sizeof(file) / sizeof(file[0]));
     ofn.lpstrInitialDir = initialDir.empty() ? nullptr : initialDir.c_str();
-    ofn.lpstrTitle = L"Ouvrir une scène";
+    ofn.lpstrDefExt = L"cfg";
     // NOCHANGEDIR: relative paths of the scenes (textures, .obj, include:) keep their meaning
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
-    if (!GetOpenFileNameW(&ofn))
-        return FileDialogResult::Cancelled;
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    if (save) {
+        ofn.lpstrTitle = L"Enregistrer la scène";
+        ofn.Flags |= OFN_OVERWRITEPROMPT;
+        if (!GetSaveFileNameW(&ofn))
+            return FileDialogResult::Cancelled;
+    } else {
+        ofn.lpstrTitle = L"Ouvrir une scène";
+        ofn.Flags |= OFN_FILEMUSTEXIST;
+        if (!GetOpenFileNameW(&ofn))
+            return FileDialogResult::Cancelled;
+    }
     chosen = displayPath(std::filesystem::path(file));
     return FileDialogResult::Picked;
+}
+
+} // namespace
+
+FileDialogResult openSceneDialog(GLFWwindow *parent, const std::string &currentPath, std::string &chosen)
+{
+    return runDialog(parent, currentPath, false, chosen);
+}
+
+FileDialogResult saveSceneDialog(GLFWwindow *parent, const std::string &currentPath, std::string &chosen)
+{
+    FileDialogResult result = runDialog(parent, currentPath, true, chosen);
+    if (result == FileDialogResult::Picked)
+        chosen = withSceneExtension(chosen);
+    return result;
 }
 
 #else
@@ -66,7 +104,7 @@ FileDialogResult openSceneDialog(GLFWwindow *parent, const std::string &currentP
 namespace {
 
 // Runs a dialog command; false when the program is missing, empty result when cancelled
-bool runDialog(const char *command, std::string &out, bool &found)
+bool runCommand(const char *command, std::string &out, bool &found)
 {
     FILE *pipe = popen(command, "r");
     if (!pipe)
@@ -83,19 +121,13 @@ bool runDialog(const char *command, std::string &out, bool &found)
     return true;
 }
 
-} // namespace
-
-FileDialogResult openSceneDialog(GLFWwindow *, const std::string &, std::string &chosen)
+// First available program among zenity and kdialog
+FileDialogResult runDialogs(const char *const commands[2], std::string &chosen)
 {
-    const char *commands[] = {
-        "zenity --file-selection --title='Ouvrir une scène' --file-filter='Scènes (*.cfg) | *.cfg' "
-        "--file-filter='Tous les fichiers | *' 2>/dev/null",
-        "kdialog --title 'Ouvrir une scène' --getopenfilename . 'Scènes (*.cfg)' 2>/dev/null",
-    };
-    for (const char *command : commands) {
+    for (int i = 0; i < 2; ++i) {
         std::string out;
         bool found = false;
-        if (!runDialog(command, out, found) || !found)
+        if (!runCommand(commands[i], out, found) || !found)
             continue;
         if (out.empty())
             return FileDialogResult::Cancelled;
@@ -103,6 +135,31 @@ FileDialogResult openSceneDialog(GLFWwindow *, const std::string &, std::string 
         return FileDialogResult::Picked;
     }
     return FileDialogResult::Unavailable;
+}
+
+} // namespace
+
+FileDialogResult openSceneDialog(GLFWwindow *, const std::string &, std::string &chosen)
+{
+    const char *const commands[2] = {
+        "zenity --file-selection --title='Ouvrir une scène' --file-filter='Scènes (*.cfg) | *.cfg' "
+        "--file-filter='Tous les fichiers | *' 2>/dev/null",
+        "kdialog --title 'Ouvrir une scène' --getopenfilename . 'Scènes (*.cfg)' 2>/dev/null",
+    };
+    return runDialogs(commands, chosen);
+}
+
+FileDialogResult saveSceneDialog(GLFWwindow *, const std::string &, std::string &chosen)
+{
+    const char *const commands[2] = {
+        "zenity --file-selection --save --confirm-overwrite --title='Enregistrer la scène' "
+        "--file-filter='Scènes (*.cfg) | *.cfg' 2>/dev/null",
+        "kdialog --title 'Enregistrer la scène' --getsavefilename . 'Scènes (*.cfg)' 2>/dev/null",
+    };
+    FileDialogResult result = runDialogs(commands, chosen);
+    if (result == FileDialogResult::Picked)
+        chosen = withSceneExtension(chosen);
+    return result;
 }
 
 #endif
