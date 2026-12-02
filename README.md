@@ -12,7 +12,7 @@ Raytracer simule la propagation de la lumière dans une scène 3D en lançant un
 
 - 🧊 **Primitives géométriques** : sphère, plan, cylindre (infini/limité avec caps), cône (infini/limité avec base), disque, triangle, tore, tanglecube, ruban de Möbius, fractale (Mandelbulb), fichiers `.obj`
 - 🔄 **Transformations** : translation, rotation, mise à l'échelle, cisaillement (shear) et matrice de transformation, appliquées à n'importe quelle primitive ou groupe
-- 🎞️ **Animation** : rotation, déplacement, oscillation, balancier, pulsation et déformation (`morph`, ex. la puissance de la Mandelbulb) en fonction du temps ; rendu d'une image à un instant donné ou de toutes les images d'une vidéo
+- 🎞️ **Animation** : rotation, déplacement, oscillation, balancier, pulsation et déformation (`morph`, ex. la puissance de la Mandelbulb, voir [scenes/mandelbulb_zoom.cfg](scenes/mandelbulb_zoom.cfg) : zoom arrière depuis sa surface pendant que ses bosses apparaissent) en fonction du temps ; rendu d'une image à un instant donné ou de toutes les images d'une vidéo
 - 🌳 **Graphe de scène** : groupes imbriqués (`group:` … `end:`) et import d'une scène dans une scène (`include:`)
 - 💡 **Éclairages multiples et colorés** : lumière ambiante, lumières directionnelles, lumières ponctuelles, occlusion ambiante, modèle de Phong (reflets spéculaires)
 - 🌑 **Ombres portées** : pour les lumières directionnelles et ponctuelles (atténuées par les objets transparents)
@@ -123,7 +123,7 @@ Les scènes sont définies dans `scenes/` avec le format suivant (une instructio
 | `torus:` | `x y z grand_rayon petit_rayon r g b [alpha]` — dans le plan XY |
 | `tanglecube:` | `x y z échelle r g b [alpha]` |
 | `mobius:` | `x y z rayon demi_largeur r g b [alpha]` — dans le plan XY |
-| `mandelbulb:` | `x y z échelle puissance itérations r g b [alpha]` — fractale (puissance 2 à 16, itérations 1 à 64) |
+| `mandelbulb:` | `x y z échelle puissance itérations r g b [alpha]` — fractale (puissance 1 à 16, itérations 1 à 64) |
 | `obj:` | `FICHIER.obj x y z échelle r g b [alpha]` — `v` et `f` (`v`, `v/vt`, `v//vn`, `v/vt/vn`, indices négatifs, polygones) |
 | `ambient:` | `intensité r g b` |
 | `directional:` | `dx dy dz intensité r g b` — direction dans laquelle la lumière voyage |

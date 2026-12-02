@@ -17,6 +17,8 @@ namespace RayTracer {
             // Public so the editor can build a preview mesh.
             double distanceEstimate(const Math::Vector3D &p) const;
             Mandelbulb(const Math::Point3D &c, double s, double pw, int iter, const Math::Vector4D &col);
+            // Radius (in units of `scale`) of a sphere that contains the whole fractal.
+            double boundRadius() const;
             HitRecord hit(const Ray &ray) const override;
             bool boundingBox(AABB &box) const override;
     };

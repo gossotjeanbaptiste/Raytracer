@@ -500,9 +500,13 @@ namespace {
                     }, Vector3D(-3.6, -3.6, -3.6), Vector3D(3.6, 3.6, 3.6), 72);
                 } else if (n.type() == "mandelbulb") {
                     auto *bulb = dynamic_cast<RayTracer::Mandelbulb *>(object.get());
-                    if (bulb)
+                    if (bulb) {
+                        // Grid over the whole fractal, with the cell size of the 1.25 box (56 / 96 cells)
+                        double r = bulb->boundRadius();
+                        int cells = int(std::ceil((coarse ? 56 : 96) * r / 1.25));
                         data = surfaceNets([bulb](const Vector3D &q) { return bulb->distanceEstimate(q) - 0.004; },
-                            Vector3D(-1.25, -1.25, -1.25), Vector3D(1.25, 1.25, 1.25), coarse ? 56 : 96);
+                            Vector3D(-r, -r, -r), Vector3D(r, r, r), cells);
+                    }
                 }
                 return cache.implicitMeshes.emplace(key, std::move(data)).first->second;
             }

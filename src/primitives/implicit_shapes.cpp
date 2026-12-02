@@ -120,6 +120,15 @@ Mandelbulb::Mandelbulb(const Math::Point3D &c, double s, double pw, int iter, co
 {
 }
 
+// For z^n + c the set lies within 2^(1 / (n - 1)) of the centre (1.56 is reached at n = 2, 1.09
+// at n = 8), and never beyond the escape radius 2. At least 1.25: the bound used before, kept so
+// that the usual powers (5 and more) render exactly as they did.
+double Mandelbulb::boundRadius() const
+{
+    double bound = power > 1.0 ? std::pow(2.0, 1.0 / (power - 1.0)) : 2.0;
+    return std::max(1.25, std::min(2.0, bound));
+}
+
 double Mandelbulb::distanceEstimate(const Math::Vector3D &p) const
 {
     Math::Vector3D z = p;
@@ -154,7 +163,7 @@ HitRecord Mandelbulb::hit(const Ray &ray) const
     Math::Vector3D dir = ray.direction / dirLen;
     Math::Vector3D o = (ray.origin - center) / scale;
     double tStart, tEnd;
-    if (!Implicit::boundingSphere(o, dir, 1.25, HIT_EPSILON / scale, tStart, tEnd))
+    if (!Implicit::boundingSphere(o, dir, boundRadius(), HIT_EPSILON / scale, tStart, tEnd))
         return record;
 
     // Sphere tracing: the distance estimate is a safe step towards the surface.
@@ -186,7 +195,7 @@ HitRecord Mandelbulb::hit(const Ray &ray) const
 
 bool Mandelbulb::boundingBox(AABB &box) const
 {
-    double r = 1.25 * scale;
+    double r = boundRadius() * scale;
     box = AABB(center - Math::Vector3D(r, r, r), center + Math::Vector3D(r, r, r));
     return true;
 }

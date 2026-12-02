@@ -113,7 +113,7 @@ static PrimitiveFactory buildPrimitiveFactory()
         return make(std::make_shared<MobiusStrip>(c, v[3], v[4], colorAt(v, 5)), c);
     });
     f.registerCreator("mandelbulb", 9, 10, "x y z scale power iterations r g b [alpha]", [](const V &v) {
-        if (v[3] <= 0.0 || v[4] < 2.0 || v[4] > 16.0 || v[5] < 1.0 || v[5] > 64.0
+        if (v[3] <= 0.0 || v[4] < 1.0 || v[4] > 16.0 || v[5] < 1.0 || v[5] > 64.0
             || v[5] != std::floor(v[5]) || !validColor(v, 6)) return INVALID;
         Math::Point3D c(v[0], v[1], v[2]);
         return make(std::make_shared<Mandelbulb>(c, v[3], v[4], static_cast<int>(v[5]), colorAt(v, 6)), c);
