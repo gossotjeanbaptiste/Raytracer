@@ -1,4 +1,4 @@
-// Rendering without a window: ./raytracer SCENE --output [FILE], --time, --animate, --worker.
+// Rendering without a window: ./raytracer SCENE --output [FILE], --time, --animate, --video, --worker.
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -14,6 +14,7 @@
 #include <sstream>
 #include "cli.hpp"
 #include "raytracer.hpp"
+#include "utility/video.hpp"
 #ifdef RAYTRACER_HAS_CLUSTER
     #include "network/cluster.hpp"
 #endif
@@ -28,6 +29,8 @@ void printCliUsage(std::ostream &out)
         << "\t\twrites the image (binary PPM, default: " << OUTPUT_FILE << "), at this time of the animation\n"
         << "\t./raytracer SCENE_FILE --animate [DIRECTORY]\n"
         << "\t\twrites every frame of the animation (default: frames/)\n"
+        << "\t./raytracer SCENE_FILE --video FILE.mp4|FILE.gif\n"
+        << "\t\twrites the animation as a video (MP4) or an animated GIF, with ffmpeg\n"
         << "\t./raytracer --worker PORT\n"
         << "\t\tcluster worker (see 'cluster:' in the scene file)\n";
 }
@@ -36,7 +39,7 @@ bool isCliRequest(int argc, char **argv)
 {
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
-        if (a == "--output" || a == "-o" || a == "--animate" || a == "--worker")
+        if (a == "--output" || a == "-o" || a == "--animate" || a == "--video" || a == "--worker")
             return true;
     }
     return false;
@@ -141,8 +144,34 @@ static int renderAnimation(const char *path, const std::string &directory)
     }
     double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::cout << "\n" << frames << " frames written to " << directory << "/ in " << seconds << " s\n"
-              << "Video: ffmpeg -framerate " << probe.animationFps << " -i " << directory
-              << "/frame_%04d.ppm -c:v libx264 -pix_fmt yuv420p animation.mp4\n";
+              << "Video directly (MP4 or GIF): ./raytracer " << path << " --video animation.mp4\n";
+    return 0;
+}
+
+// The whole animation encoded by ffmpeg into FILE (.mp4 / .gif)
+static int renderVideo(const char *path, const std::string &file)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) {
+        std::cerr << "Error: could not open '" << path << "'\n";
+        return EXIT_ERROR;
+    }
+    std::stringstream text;
+    text << in.rdbuf();
+    auto start = std::chrono::steady_clock::now();
+    int total = 0;
+    std::string error;
+    bool ok = RayTracer::Video::exportAnimation(text.str(), path, file, [&total](int done, int frames) {
+        total = frames;
+        std::cout << "\rFrame " << done << " / " << frames << std::flush;
+        return true;
+    }, error);
+    if (!ok) {
+        std::cerr << (total > 0 ? "\n" : "") << "Error: " << error << "\n";
+        return EXIT_ERROR;
+    }
+    double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    std::cout << "\n" << total << " frames written to " << file << " in " << seconds << " s\n";
     return 0;
 }
 
@@ -175,7 +204,7 @@ static bool takesValue(int i, int argc, char **argv)
 
 static int run(int argc, char **argv)
 {
-    std::string scene, output, animateDir;
+    std::string scene, output, animateDir, video;
     bool animate = false, hasTime = false;
     double time = 0.0;
     for (int i = 1; i < argc; ++i) {
@@ -191,6 +220,8 @@ static int run(int argc, char **argv)
         } else if (a == "--animate") {
             animate = true;
             animateDir = takesValue(i, argc, argv) ? argv[++i] : "frames";
+        } else if (a == "--video" && i + 1 < argc && !isOption(argv[i + 1])) {
+            video = argv[++i];
         } else if (a == "--time" && i + 1 < argc) {
             hasTime = true;
             if (!parseTime(argv[++i], time)) {
@@ -205,12 +236,15 @@ static int run(int argc, char **argv)
             return EXIT_ERROR;
         }
     }
-    if (scene.empty() || (animate && (hasTime || !output.empty()))) {
+    int modes = int(animate) + int(!video.empty()) + int(!output.empty());
+    if (scene.empty() || modes > 1 || ((animate || !video.empty()) && hasTime)) {
         printCliUsage(std::cerr);
         return EXIT_ERROR;
     }
     if (animate)
         return renderAnimation(scene.c_str(), animateDir);
+    if (!video.empty())
+        return renderVideo(scene.c_str(), video);
     if (output.empty())
         output = OUTPUT_FILE;
 

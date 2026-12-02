@@ -32,11 +32,11 @@ std::string displayPath(const std::filesystem::path &file)
     return file.u8string();
 }
 
-// A dialog that saves always produces a .cfg file
-std::string withSceneExtension(std::string path)
+// A dialog that saves always produces a file with an extension
+std::string withExtension(std::string path, const char *extension)
 {
     if (std::filesystem::u8path(path).extension().empty())
-        path += ".cfg";
+        path += extension;
     return path;
 }
 
@@ -46,8 +46,19 @@ std::string withSceneExtension(std::string path)
 
 namespace {
 
+struct DialogKind {
+    const wchar_t *title;
+    const wchar_t *filter;     // pairs "label\0pattern\0", ended by "\0"
+    const wchar_t *extension;  // added when the name has none
+};
+
+const DialogKind OPEN_SCENE = {L"Ouvrir une scène", L"Scènes (*.cfg)\0*.cfg\0Tous les fichiers\0*.*\0", L"cfg"};
+const DialogKind SAVE_SCENE = {L"Enregistrer la scène", L"Scènes (*.cfg)\0*.cfg\0Tous les fichiers\0*.*\0", L"cfg"};
+const DialogKind SAVE_VIDEO = {L"Exporter la vidéo", L"Vidéo MP4 (*.mp4)\0*.mp4\0GIF animé (*.gif)\0*.gif\0", L"mp4"};
+
 // Shared by the open and save dialogs of Windows.
-FileDialogResult runDialog(GLFWwindow *parent, const std::string &currentPath, bool save, std::string &chosen)
+FileDialogResult runDialog(GLFWwindow *parent, const std::string &currentPath, bool save, const DialogKind &kind,
+    std::string &chosen)
 {
     wchar_t file[4096] = L"";
     std::wstring initialDir;
@@ -62,20 +73,19 @@ FileDialogResult runDialog(GLFWwindow *parent, const std::string &currentPath, b
     OPENFILENAMEW ofn = {};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = parent ? glfwGetWin32Window(parent) : nullptr;
-    ofn.lpstrFilter = L"Scènes (*.cfg)\0*.cfg\0Tous les fichiers\0*.*\0";
+    ofn.lpstrFilter = kind.filter;
     ofn.lpstrFile = file;
     ofn.nMaxFile = DWORD(sizeof(file) / sizeof(file[0]));
     ofn.lpstrInitialDir = initialDir.empty() ? nullptr : initialDir.c_str();
-    ofn.lpstrDefExt = L"cfg";
+    ofn.lpstrDefExt = kind.extension;
     // NOCHANGEDIR: relative paths of the scenes (textures, .obj, include:) keep their meaning
     ofn.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    ofn.lpstrTitle = kind.title;
     if (save) {
-        ofn.lpstrTitle = L"Enregistrer la scène";
         ofn.Flags |= OFN_OVERWRITEPROMPT;
         if (!GetSaveFileNameW(&ofn))
             return FileDialogResult::Cancelled;
     } else {
-        ofn.lpstrTitle = L"Ouvrir une scène";
         ofn.Flags |= OFN_FILEMUSTEXIST;
         if (!GetOpenFileNameW(&ofn))
             return FileDialogResult::Cancelled;
@@ -88,14 +98,22 @@ FileDialogResult runDialog(GLFWwindow *parent, const std::string &currentPath, b
 
 FileDialogResult openSceneDialog(GLFWwindow *parent, const std::string &currentPath, std::string &chosen)
 {
-    return runDialog(parent, currentPath, false, chosen);
+    return runDialog(parent, currentPath, false, OPEN_SCENE, chosen);
 }
 
 FileDialogResult saveSceneDialog(GLFWwindow *parent, const std::string &currentPath, std::string &chosen)
 {
-    FileDialogResult result = runDialog(parent, currentPath, true, chosen);
+    FileDialogResult result = runDialog(parent, currentPath, true, SAVE_SCENE, chosen);
     if (result == FileDialogResult::Picked)
-        chosen = withSceneExtension(chosen);
+        chosen = withExtension(chosen, ".cfg");
+    return result;
+}
+
+FileDialogResult saveVideoDialog(GLFWwindow *parent, const std::string &suggestedPath, std::string &chosen)
+{
+    FileDialogResult result = runDialog(parent, suggestedPath, true, SAVE_VIDEO, chosen);
+    if (result == FileDialogResult::Picked)
+        chosen = withExtension(chosen, ".mp4");
     return result;
 }
 
@@ -158,7 +176,20 @@ FileDialogResult saveSceneDialog(GLFWwindow *, const std::string &, std::string 
     };
     FileDialogResult result = runDialogs(commands, chosen);
     if (result == FileDialogResult::Picked)
-        chosen = withSceneExtension(chosen);
+        chosen = withExtension(chosen, ".cfg");
+    return result;
+}
+
+FileDialogResult saveVideoDialog(GLFWwindow *, const std::string &, std::string &chosen)
+{
+    const char *const commands[2] = {
+        "zenity --file-selection --save --confirm-overwrite --title='Exporter la vidéo' "
+        "--file-filter='Vidéo MP4 (*.mp4) | *.mp4' --file-filter='GIF animé (*.gif) | *.gif' 2>/dev/null",
+        "kdialog --title 'Exporter la vidéo' --getsavefilename . 'Vidéo MP4 (*.mp4)\nGIF animé (*.gif)' 2>/dev/null",
+    };
+    FileDialogResult result = runDialogs(commands, chosen);
+    if (result == FileDialogResult::Picked)
+        chosen = withExtension(chosen, ".mp4");
     return result;
 }
 

@@ -497,6 +497,7 @@ int runEditor(int argc, char **argv)
             app.frame(fw, fh);
             glfwSwapBuffers(app.window);
         }
+        app.cancelVideoExport(); // closing the window: stop after the current frame
     }
 
     GLFWwindow *window = app.window;

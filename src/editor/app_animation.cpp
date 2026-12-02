@@ -129,8 +129,9 @@ void App::timeline()
     char label[64];
     std::snprintf(label, sizeof(label), "%.2f / %.2f s", animTime, anim.duration);
     float speedWidth = px(80), loopWidth = ImGui::CalcTextSize("Boucle").x + ImGui::GetFrameHeight() + px(16);
+    float exportWidth = ImGui::CalcTextSize("Annuler l'export 000 / 000").x + ImGui::GetStyle().FramePadding.x * 2;
     ImGui::SetNextItemWidth(std::max(px(60), ImGui::GetContentRegionAvail().x - speedWidth - loopWidth
-        - ImGui::GetStyle().ItemSpacing.x * 2));
+        - exportWidth - ImGui::GetStyle().ItemSpacing.x * 3));
     float t = float(animTime);
     if (ImGui::SliderFloat("##time", &t, 0.0f, float(anim.duration), label)) {
         playing = false;
@@ -153,6 +154,8 @@ void App::timeline()
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip(anim.defined ? "Durée : ligne animation: de la scène"
             : "Durée par défaut (4 s) : ajoutez une ligne « animation: DURÉE FPS » pour la changer");
+    ImGui::SameLine();
+    videoExportControls();
     ImGui::End();
 }
 
