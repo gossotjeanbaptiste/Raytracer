@@ -8,6 +8,7 @@
 #include <GLFW/glfw3.h>
 #include "editor/document.hpp"
 #include "editor/editing.hpp"
+#include "editor/filedialog.hpp"
 #include "editor/gl.hpp"
 #include "editor/icon.hpp"
 #include "editor/orbitcamera.hpp"
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -154,6 +156,7 @@ namespace {
         bool dedicatedGpu = false;
         double lastFrameMs = 0.0;
         std::string pendingOpen;
+        bool browseRequested = false; // "Ouvrir...": file dialog shown by the main loop, outside the ImGui frame
         Confirm confirm = Confirm::None;
         std::string confirmTarget;
         char pathBuffer[1024] = {0};
@@ -437,6 +440,7 @@ namespace {
 
         bool open(const std::string &path)
         {
+            bool reloading = !doc.path.empty() && path == doc.path;
             Document loaded;
             std::string error;
             if (!Document::load(path, loaded, error)) {
@@ -459,7 +463,10 @@ namespace {
             validate();
             resetCamera();
             std::snprintf(pathBuffer, sizeof(pathBuffer), "%s", path.c_str());
-            message = "Scène chargée : " + std::to_string(view.items.size()) + " objets, " + std::to_string(view.triangleCount) + " triangles";
+            char clock[16] = "";
+            std::time_t t = std::time(nullptr);
+            std::strftime(clock, sizeof(clock), "%H:%M:%S", std::localtime(&t));
+            message = std::string(reloading ? "Scène rechargée" : "Scène chargée") + " (" + clock + ") : " + std::to_string(view.items.size()) + " objets, " + std::to_string(view.triangleCount) + " triangles";
             for (const std::string &w : view.warnings)
                 message += "\nAvertissement : " + w;
             messageIsError = false;
@@ -596,11 +603,19 @@ namespace {
             ImGui::TextUnformatted("Fichier (.cfg)");
             ImGui::SetNextItemWidth(-1);
             bool enter = ImGui::InputText("##path", pathBuffer, sizeof(pathBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
-            if (ImGui::Button("Ouvrir") || enter)
+            if (enter)
                 requestOpen(pathBuffer, Confirm::Open);
+            if (ImGui::Button("Ouvrir..."))
+                browseRequested = true;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Choisir un fichier .cfg (ou taper son chemin ci-dessus puis Entrée)");
             ImGui::SameLine();
-            if (ImGui::Button("Recharger") && !doc.path.empty())
+            ImGui::BeginDisabled(doc.path.empty());
+            if (ImGui::Button("Recharger"))
                 requestOpen(doc.path, Confirm::Reload);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Relire le fichier depuis le disque (après une modification dans un autre éditeur)");
             ImGui::SameLine();
             if (ImGui::Button(dirty ? "Enregistrer *" : "Enregistrer"))
                 save();
@@ -2395,6 +2410,19 @@ int main(int argc, char **argv)
             app.renderer.setPaused(app.pauseWhenUnfocused && (!app.focused || app.iconified));
             if (app.renderPending && now() >= app.lastEditTime + 1.5)
                 app.startRender();
+            if (app.browseRequested) {
+                app.browseRequested = false;
+                std::string chosen;
+                FileDialogResult result = openSceneDialog(app.window, app.doc.path, chosen);
+                if (result == FileDialogResult::Picked) {
+                    app.requestOpen(chosen, Confirm::Open);
+                } else if (result == FileDialogResult::Unavailable) {
+                    app.message = "Pas de fenêtre de choix de fichier (installer zenity ou kdialog) : "
+                                  "tapez le chemin du .cfg puis Entrée.";
+                    app.messageIsError = true;
+                }
+                extraFrames = 2;
+            }
             if (!app.pendingOpen.empty()) {
                 std::string path = app.pendingOpen;
                 app.pendingOpen.clear();
