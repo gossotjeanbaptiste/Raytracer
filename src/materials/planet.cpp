@@ -1,4 +1,5 @@
 #include "materials/planet.hpp"
+#include "materials/material.hpp"
 #include "materials/texture.hpp"
 #include <algorithm>
 #include <cmath>
@@ -179,6 +180,97 @@ namespace {
         }
         return Image::fromPixels(w, h, std::move(pixels));
     }
+}
+
+namespace {
+    // Flat rings around the local Y axis: a radial profile of colour and opacity, looked up per hit
+    class PlanetRings : public IPrimitive {
+        public:
+            PlanetRings(const std::vector<RingBand> &bands, const Math::Point3D &center, double radius)
+                : center(center), radius(radius), first(bands.front().inner), last(bands.back().outer)
+            {
+                profile.resize(SAMPLES);
+                for (std::size_t i = 0; i < SAMPLES; ++i) {
+                    double r = first + (last - first) * (i + 0.5) / SAMPLES;
+                    Math::Vector4D &p = profile[i];
+                    p = Math::Vector4D(0, 0, 0, 0);
+                    for (const RingBand &b : bands)
+                        if (r >= b.inner && r < b.outer) {
+                            // Ringlets: the opacity and the shade change along the radius
+                            double o = b.opacity * std::clamp(0.75 + 0.6 * PerlinTexture::noise(r * 90.0, 1.3, 7.1), 0.0, 1.0);
+                            double shade = 0.9 + 0.2 * PerlinTexture::noise(r * 35.0, 3.3, 1.7);
+                            p = Math::Vector4D(b.color.x * shade, b.color.y * shade, b.color.z * shade, o);
+                        }
+                }
+            }
+
+            HitRecord hit(const Ray &ray) const override
+            {
+                HitRecord record;
+                if (std::abs(ray.direction.y) < 1e-12)
+                    return record;
+                double t = (center.y - ray.origin.y) / ray.direction.y;
+                if (t * ray.direction.length() < 1e-4)
+                    return record;
+                Math::Point3D p = ray.origin + ray.direction * t;
+                double r = std::sqrt((p.x - center.x) * (p.x - center.x) + (p.z - center.z) * (p.z - center.z)) / radius;
+                if (r < first || r >= last)
+                    return record;
+                const Math::Vector4D &c = profile[std::min(SAMPLES - 1,
+                    static_cast<std::size_t>((r - first) / (last - first) * SAMPLES))];
+                if (c.w < 0.01)
+                    return record; // a gap: the ray goes through
+                record.hit = true;
+                record.t = t;
+                record.point = p;
+                record.normal = Math::Vector3D(0, ray.direction.y > 0 ? -1.0 : 1.0, 0);
+                record.color = Math::Vector4D(std::min(c.x, 255.0), std::min(c.y, 255.0), std::min(c.z, 255.0), c.w);
+                record.material = &OWN; // keeps these colours under the planet's texture
+                return record;
+            }
+
+            bool boundingBox(AABB &box) const override
+            {
+                Math::Vector3D half(last * radius, 1e-3, last * radius);
+                box = AABB(center - half, center + half);
+                return true;
+            }
+
+        private:
+            static constexpr std::size_t SAMPLES = 4096;
+            static const Material OWN;
+            Math::Point3D center;
+            double radius;
+            double first;
+            double last;
+            std::vector<Math::Vector4D> profile;
+    };
+    const Material PlanetRings::OWN;
+}
+
+const std::vector<RingBand> &RayTracer::planetRingBands(const std::string &name)
+{
+    static const std::map<std::string, std::vector<RingBand>> rings = {
+        {"saturn", {{1.11, 1.24, Vector3D(120, 110, 100), 0.06}, {1.24, 1.53, Vector3D(150, 135, 115), 0.25},
+            {1.53, 1.95, Vector3D(225, 205, 170), 0.9}, {1.95, 2.03, Vector3D(120, 110, 95), 0.04},
+            {2.03, 2.21, Vector3D(205, 190, 160), 0.65}, {2.215, 2.27, Vector3D(200, 185, 155), 0.55},
+            {2.32, 2.335, Vector3D(220, 210, 190), 0.5}}},
+        {"uranus", {{1.64, 1.66, Vector3D(150, 160, 170), 0.35}, {1.72, 1.735, Vector3D(150, 160, 170), 0.35},
+            {1.84, 1.86, Vector3D(150, 160, 170), 0.4}, {1.95, 2.0, Vector3D(180, 190, 200), 0.65}}},
+        {"neptune", {{1.69, 1.71, Vector3D(140, 140, 150), 0.3}, {2.15, 2.17, Vector3D(140, 140, 150), 0.25},
+            {2.53, 2.55, Vector3D(160, 160, 170), 0.45}}},
+        {"jupiter", {{1.72, 1.81, Vector3D(170, 150, 130), 0.15}}}};
+    static const std::vector<RingBand> none;
+    auto it = rings.find(name);
+    return it == rings.end() ? none : it->second;
+}
+
+std::shared_ptr<IPrimitive> RayTracer::planetRings(const std::string &name, const Math::Point3D &center, double radius)
+{
+    const std::vector<RingBand> &bands = planetRingBands(name);
+    if (bands.empty())
+        return nullptr;
+    return std::make_shared<PlanetRings>(bands, center, radius);
 }
 
 const std::vector<std::string> &RayTracer::planetNames()

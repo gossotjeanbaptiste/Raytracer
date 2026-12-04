@@ -685,6 +685,24 @@ static void testPlanets()
         && view.items[0].imagePath == "planet:mars" && view.items[0].mapping == 1;
     check(engine && refused && drawn, "material: planet in the engine and the view, an unknown name refused");
 
+    // Saturn's rings: see-through in the B ring (1.53 to 1.95 radii), nothing in the Cassini division
+    // (1.95 to 2.03: almost empty), tilted with the planet, and one see-through item per ring in the view
+    auto rayAt = [&](double x, double y) {
+        RayTracer::Scene scene;
+        RayTracer::Camera camera;
+        RayTracer::RenderSettings settings;
+        std::stringstream silent;
+        RayTracer::SceneParser::loadSceneFromString(head + "material: planet saturn\ntransform: rotate 90 0 0\n"
+            "sphere: 0 0 0 1 255 255 255\n", "_saturn.cfg", scene, camera, settings, silent);
+        return scene.raycast(RayTracer::Ray(Math::Point3D(x, y, -9), Math::Vector3D(0, 0, 1)));
+    };
+    RayTracer::HitRecord ring = rayAt(1.75, 0.0), gap = rayAt(1.99, 0.0), past = rayAt(2.6, 0.0);
+    Document saturn = docFromText(head + "material: planet saturn\nsphere: 0 0 0 1 255 255 255\n");
+    SceneView ringed = buildSceneView(saturn, cache);
+    bool items = ringed.items.size() == 1 + RayTracer::planetRingBands("saturn").size()
+        && ringed.items.back().color[3] < 1.0f && ringed.items.back().texture == DrawItem::None;
+    check(ring.hit && ring.color.w > 0.0 && ring.color.w < 1.0 && (!gap.hit || gap.color.w < 0.05) && !past.hit && items,
+        "Saturn's rings: see-through, a gap at the Cassini division, drawn in the view");
 }
 
 // Duration / fps of the timeline: the "animation:" line is added after the camera, then edited in place

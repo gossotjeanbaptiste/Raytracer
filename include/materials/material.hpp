@@ -4,6 +4,7 @@
 #include "texture.hpp"
 #include "image.hpp"
 #include <memory>
+#include <string>
 
 namespace RayTracer {
     // Surface properties beyond the flat colour. Declared in the scene file with
@@ -22,6 +23,7 @@ namespace RayTracer {
         double uvScale = 1.0;                  // world units covered by one image repetition
 
         bool emissive = false;                 // self-lit: the colour is shown as is, lights ignored
+        std::string planet;                    // "material: planet NAME": a sphere also gets the rings of NAME
 
         // Read when an obj, torus or mobius is built (see primitives/wireframe.hpp), not when shading.
         double wireRadius = 0.0;               // > 0: the mesh becomes a cage of wires of this radius
