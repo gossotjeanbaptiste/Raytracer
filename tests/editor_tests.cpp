@@ -395,32 +395,13 @@ static void testWireframe()
     check(engine && still.items.size() == 16 && solidTriangles > 0 && flowing.items.size() == 16
         && flowing.items[0].triangles != still.items[0].triangles,
         "solid obj tube: waves and flow without wireframe, in the engine and the view " + error);
-
-    // The waves must travel: the colour seen at one place of the knot changes with the time, and
-    // comes back after one whole wave (4 waves of 90 degrees at 45 degrees per second: 2 s)
-    auto colorAt = [](double time) {
-        RayTracer::Scene scene;
-        RayTracer::Camera camera;
-        RayTracer::RenderSettings settings;
-        settings.time = time;
-        std::stringstream silent;
-        RayTracer::SceneParser::loadSceneFromString("camera: 0 0 -9 50 64 64\nambient: 1 255 255 255\n"
-            "animate: flow 45\nmaterial: wave 255 205 90 4 3\nobj: assets/torus_knot.obj 0 0 0 2.5 70 88 120\n",
-            "_flow.cfg", scene, camera, settings, silent);
-        Math::Point3D at = RayTracer::loadOBJMesh("assets/torus_knot.obj", Math::Point3D(0, 0, 0), 2.5).vertices[0];
-        RayTracer::HitRecord hit = scene.raycast(RayTracer::Ray(Math::Point3D(at.x, at.y, -9), Math::Vector3D(0, 0, 1)));
-        return hit.hit ? hit.color.x : -1.0;
-    };
-    double start = colorAt(0.0), half = colorAt(0.5), loop = colorAt(2.0);
-    check(start >= 0.0 && std::abs(start - half) > 1.0 && std::abs(start - loop) < 1.0,
-        "animate: flow moves the waves of a solid obj tube, back in place after one wave");
 }
 
 // The engine against the reference images of the README (screenshots/): any change of a pixel fails
 static void testScreenshots()
 {
     for (const char *name : {"spheres", "cones", "limited_cylinders", "torus_test", "triangles", "material_refraction",
-             "transform_shear", "texture_chessboard", "torus_knot_wire"}) {
+             "transform_shear", "texture_chessboard", "torus_knot_wire", "mobius"}) {
         RayTracer::Scene scene;
         RayTracer::Camera camera;
         RayTracer::RenderSettings settings;
@@ -532,6 +513,98 @@ static void testAnimation()
         "gizmo rotation written before the 'animate:' lines, which are kept");
 }
 
+// Torus and Möbius strip as tubes: same surfaces as the engine's shapes, seam of the twisted strip,
+// a whole lap of flow gives the same cage, flow refused where there is nothing to slide along
+static void testPrimitiveTubes()
+{
+    const double R = 2.0, r = 0.5;
+    const std::vector<double> values = {1, -1, 3, R, r, 200, 100, 50};
+    RayTracer::TubeMesh torus, strip;
+    bool built = RayTracer::primitiveTube("torus", values, false, torus)
+        && RayTracer::primitiveTube("mobius", values, false, strip)
+        && !RayTracer::primitiveTube("sphere", {0, 0, 0, 1, 255, 255, 255}, false, torus);
+    RayTracer::primitiveTube("torus", values, false, torus);
+    double worst = 0.0;
+    for (const Math::Point3D &q : torus.vertices) { // (sqrt(x^2 + y^2) - R)^2 + z^2 = r^2
+        double x = q.x - 1, y = q.y + 1, z = q.z - 3, d = std::sqrt(x * x + y * y) - R;
+        worst = std::max(worst, std::abs(d * d + z * z - r * r));
+    }
+    for (const Math::Point3D &q : strip.vertices) { // the cubic of MobiusStrip::hit
+        double x = q.x - 1, y = q.y + 1, z = q.z - 3;
+        worst = std::max(worst, std::abs(-R * R * y + x * x * y + y * y * y - 2 * R * x * z - 2 * x * x * z
+            - 2 * y * y * z + y * z * z));
+    }
+    check(built && worst < 1e-9, "torus / mobius tubes lie on the engine's surfaces (error " + std::to_string(worst)
+        + "), no tube for a sphere");
+
+    RayTracer::TubeMesh cageMesh;
+    RayTracer::primitiveTube("mobius", values, true, cageMesh);
+    RayTracer::WireframeStyle style;
+    auto longest = [](const RayTracer::WireCage &cage) {
+        double l = 0.0;
+        for (const auto &w : cage.wires)
+            l = std::max(l, (w.b - w.a).length());
+        return l;
+    };
+    auto midpoints = [](const RayTracer::WireCage &cage) {
+        std::vector<std::array<long, 3>> m;
+        for (const auto &w : cage.wires)
+            m.push_back({std::lround((w.a.x + w.b.x) * 5e5), std::lround((w.a.y + w.b.y) * 5e5),
+                std::lround((w.a.z + w.b.z) * 5e5)});
+        std::sort(m.begin(), m.end());
+        return m;
+    };
+    RayTracer::WireCage still = RayTracer::wireframeCage(cageMesh, style);
+    style.flowing = true;
+    style.flow = 360.0;
+    RayTracer::WireCage lap = RayTracer::wireframeCage(cageMesh, style);
+    style.flow = 37.0;
+    RayTracer::WireCage moved = RayTracer::wireframeCage(cageMesh, style);
+    double spacing = 2 * M_PI * (R + r) / cageMesh.rings();
+    check(longest(still) < 2 * spacing && longest(moved) < 2 * spacing && midpoints(still) == midpoints(lap)
+        && midpoints(still) != midpoints(moved),
+        "mobius cage: no wire across the twisted seam or the strip, a whole lap of flow gives the same cage");
+
+    std::string error;
+    bool sphereRefused = !validateSceneText("camera: 0 0 -5 60 64 36\nanimate: flow 10\nsphere: 0 0 0 1 255 0 0\n",
+        "_flow.cfg", error);
+    Document doc = docFromText("camera: 0 0 -5 60 64 36\nambient: 1 255 255 255\nanimate: flow 10\n"
+                               "material: wave 255 205 90 4 2\ntorus: 0 0 0 2 0.5 70 88 120\n"
+                               "material: wireframe 0.02 2\nmobius: 0 0 0 2 0.5 70 88 120\n");
+    bool engine = validateSceneText(doc.serialize(), "_flow.cfg", error);
+    MeshCache cache;
+    SceneView view = buildSceneView(doc, cache);
+    std::size_t torusItems = 0, stripItems = 0;
+    for (const DrawItem &it : view.items) {
+        torusItems += it.path == NodePath{2} ? 1 : 0;
+        stripItems += it.path == NodePath{3} ? 1 : 0;
+    }
+    // The waves must travel: the colour seen at one place changes with the time, and comes back
+    // after one whole wave (4 waves of 90 degrees at 45 degrees per second: 2 s)
+    // Seen along +z through `at`
+    auto colorAt = [](const std::string &shape, const Math::Point3D &at, double time) {
+        RayTracer::Scene scene;
+        RayTracer::Camera camera;
+        RayTracer::RenderSettings settings;
+        settings.time = time;
+        std::stringstream silent;
+        RayTracer::SceneParser::loadSceneFromString("camera: 0 0 -9 50 64 64\nambient: 1 255 255 255\n"
+            "animate: flow 45\nmaterial: wave 255 205 90 4 3\n" + shape + "\n", "_flow.cfg", scene, camera, settings, silent);
+        RayTracer::HitRecord hit = scene.raycast(RayTracer::Ray(Math::Point3D(at.x, at.y, -9), Math::Vector3D(0, 0, 1)));
+        return hit.hit ? hit.color.x : -1.0;
+    };
+    const Math::Point3D onKnot = RayTracer::loadOBJMesh("assets/torus_knot.obj", Math::Point3D(0, 0, 0), 2.5).vertices[0];
+    bool travels = true;
+    for (const auto &[shape, at] : {std::pair<std::string, Math::Point3D>{"torus: 0 0 0 1.5 0.5 70 88 120", {1.5, 0.2, 0}},
+             {"obj: assets/torus_knot.obj 0 0 0 2.5 70 88 120", onKnot}}) {
+        double start = colorAt(shape, at, 0.0), later = colorAt(shape, at, 0.5), loop = colorAt(shape, at, 2.0);
+        travels &= start >= 0.0 && std::abs(start - later) > 1.0 && std::abs(start - loop) < 1.0;
+    }
+    check(travels, "animate: flow moves the waves of a torus and of a solid obj tube, back in place after one wave");
+    check(sphereRefused && engine && torusItems == 16 && stripItems == 1,
+        "flow refused on a sphere; torus with waves (16 bands) and mobius wireframe in the engine and the view " + error);
+}
+
 // Duration / fps of the timeline: the "animation:" line is added after the camera, then edited in place
 static void testAnimationTiming()
 {
@@ -584,6 +657,7 @@ int main(int argc, char **argv)
     testFrustumCulling();
     testAnimation();
     testWireframe();
+    testPrimitiveTubes();
     testAnimationTiming();
     testNewScene();
     testScreenshots();

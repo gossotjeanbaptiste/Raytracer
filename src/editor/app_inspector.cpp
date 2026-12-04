@@ -1,5 +1,6 @@
 // Editor: inspector of the selected object (parameters, transform / animate / material lines).
 #include "editor/app.hpp"
+#include "primitives/wireframe.hpp"
 
 using Math::Matrix4;
 using Math::Point3D;
@@ -39,7 +40,9 @@ bool App::numbers(const char *label, Line &line, std::size_t offset, int count, 
 // Kinds offered for a "transform:", "material:" or "animate:" line of this node
 static std::vector<const char *> prefixKinds(const std::string &command, const Node &node)
 {
-    bool obj = node.kind == NodeKind::Obj;
+    // Shapes that can slide along themselves (see RayTracer::primitiveHasTube)
+    bool obj = node.kind == NodeKind::Obj
+        || (node.kind == NodeKind::Primitive && RayTracer::primitiveHasTube(node.type()));
     if (command == "transform")
         return {"rotate", "translate", "scale", "shear", "matrix"};
     if (command == "animate") {

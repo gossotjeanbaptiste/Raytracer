@@ -479,9 +479,9 @@ namespace {
                 Point3D position(v[0], v[1], v[2]);
                 double scale = v[3];
                 RayTracer::WireframeStyle style;
-                bool wire = wireStyle(n, v, style);
+                bool wire = wireStyle(n, v, 4, style);
                 if (wire || style.waves > 0 || style.flowing) {
-                    bandedTube(n, path, toWorld, inherited, v, style, wire);
+                    objTube(n, path, toWorld, inherited, v, style, wire);
                     return;
                 }
                 // Cached once per file (at the origin, scale 1): moving or scaling the object
@@ -510,9 +510,10 @@ namespace {
                 addItem(std::move(item));
             }
 
-            // "material: wireframe" / "wave" and "animate: flow" of an obj node, read like the
-            // raytracer does (units of the file, flow at `time`). False if it is not a wireframe.
-            bool wireStyle(const Node &n, const std::vector<double> &v, RayTracer::WireframeStyle &style)
+            // "material: wireframe" / "wave" and "animate: flow" of an obj, torus or mobius node, read
+            // like the raytracer does (flow at `time`), colour at `colorIndex`. False if not a wireframe.
+            bool wireStyle(const Node &n, const std::vector<double> &v, std::size_t colorIndex,
+                RayTracer::WireframeStyle &style)
             {
                 bool wire = false;
                 for (const Line &l : n.prefix) {
@@ -536,14 +537,15 @@ namespace {
                         }
                     }
                 }
-                style.color = Math::Vector4D(v[4], v[5], v[6], v.size() > 7 ? v[7] : 1.0);
+                if (colorIndex + 2 < v.size())
+                    style.color = Math::Vector4D(v[colorIndex], v[colorIndex + 1], v[colorIndex + 2],
+                        colorIndex + 3 < v.size() ? v[colorIndex + 3] : 1.0);
                 return wire;
             }
 
-            // Wireframe (wires as thin tubes) or solid tube with waves / flow. One item per colour band
-            // (the waves), always the same number of items so that the bands re-meshed during the
-            // playback replace the right ones.
-            void bandedTube(const Node &n, const NodePath &path, const Matrix4 &toWorld, const MaterialView &inherited,
+            // Wireframe or solid tube with waves / flow of an obj (cached at the origin, scale 1, placed
+            // like loadOBJ: position + vertex * scale; the wire radius is in the units of the file)
+            void objTube(const Node &n, const NodePath &path, const Matrix4 &toWorld, const MaterialView &inherited,
                 const std::vector<double> &v, const RayTracer::WireframeStyle &style, bool wire)
             {
                 std::string file = resolve(n, n.head.args[0]);
@@ -562,13 +564,47 @@ namespace {
                     view.warnings.push_back(e.what());
                     return;
                 }
-                const int bands = style.waves > 0 ? WAVE_BANDS : 1;
-                const int sides = preview ? 4 : 6;
                 Point3D position(v[0], v[1], v[2]);
                 double scale = v[3];
-                auto place = [&](const Point3D &p) {
+                bandedTube(n, path, toWorld, inherited, v, 4, style, cage, surface, [&](const Point3D &p) {
                     return Point3D(position.x + p.x * scale, position.y + p.y * scale, position.z + p.z * scale);
-                };
+                }, style.radius * scale);
+            }
+
+            // Torus / mobius with "material: wireframe" or "material: wave": its tube, from the engine
+            bool primitiveTube(const Node &n, const NodePath &path, const Matrix4 &toWorld, const MaterialView &inherited,
+                const std::vector<double> &v, std::size_t colorIndex)
+            {
+                RayTracer::WireframeStyle style;
+                bool wire = wireStyle(n, v, colorIndex, style);
+                RayTracer::TubeMesh tube;
+                if ((!wire && style.waves == 0) || !RayTracer::primitiveTube(n.type(), v, wire, tube))
+                    return false;
+                RayTracer::WireCage cage;
+                std::vector<RayTracer::TubeTriangle> surface;
+                try {
+                    if (wire)
+                        cage = RayTracer::wireframeCage(tube, style);
+                    else
+                        surface = RayTracer::tubeSurface(tube, style);
+                } catch (const std::exception &e) {
+                    view.warnings.push_back(e.what());
+                    return true;
+                }
+                bandedTube(n, path, toWorld, inherited, v, colorIndex, style, cage, surface,
+                    [](const Point3D &p) { return p; }, style.radius);
+                return true;
+            }
+
+            // Wires as thin tubes, or faces. One item per colour band (the waves), always the same
+            // number of items so that the bands re-meshed during the playback replace the right ones.
+            void bandedTube(const Node &n, const NodePath &path, const Matrix4 &toWorld, const MaterialView &inherited,
+                const std::vector<double> &v, std::size_t colorIndex, const RayTracer::WireframeStyle &style,
+                const RayTracer::WireCage &cage, const std::vector<RayTracer::TubeTriangle> &surface,
+                const std::function<Point3D(const Point3D &)> &place, double radius)
+            {
+                const int bands = style.waves > 0 ? WAVE_BANDS : 1;
+                const int sides = preview ? 4 : 6;
                 MaterialView mat = material(n, inherited, toWorld);
                 std::vector<DrawItem> items(static_cast<std::size_t>(bands));
                 std::vector<MeshWriter> writers;
@@ -579,18 +615,19 @@ namespace {
                 }
                 auto bandOf = [&](double wave) { return static_cast<std::size_t>(std::min(bands - 1, int(wave * bands))); };
                 for (const RayTracer::WireCage::Wire &w : cage.wires)
-                    wireTube(writers[bandOf(w.wave)], place(w.a), place(w.b), style.radius * scale, sides);
+                    wireTube(writers[bandOf(w.wave)], place(w.a), place(w.b), radius, sides);
                 for (const RayTracer::TubeTriangle &t : surface)
                     writers[bandOf(t.wave)].flatTriangle(place(t.a), place(t.b), place(t.c));
                 for (int b = 0; b < bands; ++b) {
                     DrawItem &item = items[static_cast<std::size_t>(b)];
                     item.part = b;
-                    finishItem(item, v, 4, mat);
+                    finishItem(item, v, colorIndex, mat);
                     // Colour at the middle of the band, between the object colour and the crest
                     double wave = bands > 1 ? (b + 0.5) / bands : 0.0;
-                    item.color[0] = float((v[4] + (style.waveColor.x - v[4]) * wave) / 255.0);
-                    item.color[1] = float((v[5] + (style.waveColor.y - v[5]) * wave) / 255.0);
-                    item.color[2] = float((v[6] + (style.waveColor.z - v[6]) * wave) / 255.0);
+                    const Math::Vector4D &c = style.color;
+                    item.color[0] = float((c.x + (style.waveColor.x - c.x) * wave) / 255.0);
+                    item.color[1] = float((c.y + (style.waveColor.y - c.y) * wave) / 255.0);
+                    item.color[2] = float((c.z + (style.waveColor.z - c.z) * wave) / 255.0);
                     item.morphing = hasMorph(n);
                     addItem(std::move(item));
                 }
@@ -635,6 +672,9 @@ namespace {
                     return;
                 auto created = entry->create(v);
                 if (!created.object)
+                    return;
+                if (RayTracer::primitiveHasTube(n.type())
+                    && primitiveTube(n, path, toWorld, inherited, v, colorIndexFromUsage(entry->usage)))
                     return;
                 DrawItem item;
                 item.path = path;

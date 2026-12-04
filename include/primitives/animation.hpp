@@ -18,7 +18,7 @@ namespace RayTracer {
     //   animate: morph PARAM VALUE PERIOD  a parameter of the primitive (name taken from its usage,
     //                                      e.g. "power" for the Mandelbulb, "radius", "r") goes to
     //                                      VALUE and back once per PERIOD (primitives only)
-    //   animate: flow SPEED                an .obj tube (solid or wireframe) and its waves slide along its curve, SPEED in
+    //   animate: flow SPEED                an .obj tube, a torus or a mobius (with wave / wireframe) slides along itself, SPEED in
     //                                      degrees of the curve per second (360 = the whole tube)
     //
     // A "group:" with a pivot and "animate: rotate" makes its content orbit around the pivot.
