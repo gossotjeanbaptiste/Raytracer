@@ -116,7 +116,7 @@ bool Animation::applyMorphs(const std::vector<Morph> &morphs, const std::string 
 {
     for (const Morph &m : morphs) {
         if (m.param == FLOW_PARAM) {
-            error = "'animate: flow' only applies to an obj with 'material: wireframe'";
+            error = "'animate: flow' only applies to an obj (a tube mesh)";
             return false;
         }
         int index = paramIndex(usage, m.param);

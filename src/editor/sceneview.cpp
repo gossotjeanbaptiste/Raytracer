@@ -479,8 +479,9 @@ namespace {
                 Point3D position(v[0], v[1], v[2]);
                 double scale = v[3];
                 RayTracer::WireframeStyle style;
-                if (wireStyle(n, v, style)) {
-                    wireframe(n, path, toWorld, inherited, v, style);
+                bool wire = wireStyle(n, v, style);
+                if (wire || style.waves > 0 || style.flowing) {
+                    bandedTube(n, path, toWorld, inherited, v, style, wire);
                     return;
                 }
                 // Cached once per file (at the origin, scale 1): moving or scaling the object
@@ -539,19 +540,24 @@ namespace {
                 return wire;
             }
 
-            // Wires as thin tubes. One item per colour band (the waves), always the same number of
-            // items so that the bands re-meshed during the playback replace the right ones.
-            void wireframe(const Node &n, const NodePath &path, const Matrix4 &toWorld, const MaterialView &inherited,
-                const std::vector<double> &v, const RayTracer::WireframeStyle &style)
+            // Wireframe (wires as thin tubes) or solid tube with waves / flow. One item per colour band
+            // (the waves), always the same number of items so that the bands re-meshed during the
+            // playback replace the right ones.
+            void bandedTube(const Node &n, const NodePath &path, const Matrix4 &toWorld, const MaterialView &inherited,
+                const std::vector<double> &v, const RayTracer::WireframeStyle &style, bool wire)
             {
                 std::string file = resolve(n, n.head.args[0]);
                 used.insert("objmesh|" + file);
                 auto it = cache.objMeshes.find(file);
                 RayTracer::WireCage cage;
+                std::vector<RayTracer::TubeTriangle> surface;
                 try {
                     if (it == cache.objMeshes.end())
                         it = cache.objMeshes.emplace(file, RayTracer::loadOBJMesh(file, Point3D(0, 0, 0), 1.0)).first;
-                    cage = RayTracer::wireframeCage(it->second, style);
+                    if (wire)
+                        cage = RayTracer::wireframeCage(it->second, style);
+                    else
+                        surface = RayTracer::tubeSurface(it->second, style);
                 } catch (const std::exception &e) {
                     view.warnings.push_back(e.what());
                     return;
@@ -571,10 +577,11 @@ namespace {
                     item.path = path;
                     writers.emplace_back(item, toWorld, mat, mat.hasOwn);
                 }
-                for (const RayTracer::WireCage::Wire &w : cage.wires) {
-                    int band = std::min(bands - 1, int(w.wave * bands));
-                    wireTube(writers[static_cast<std::size_t>(band)], place(w.a), place(w.b), style.radius * scale, sides);
-                }
+                auto bandOf = [&](double wave) { return static_cast<std::size_t>(std::min(bands - 1, int(wave * bands))); };
+                for (const RayTracer::WireCage::Wire &w : cage.wires)
+                    wireTube(writers[bandOf(w.wave)], place(w.a), place(w.b), style.radius * scale, sides);
+                for (const RayTracer::TubeTriangle &t : surface)
+                    writers[bandOf(t.wave)].flatTriangle(place(t.a), place(t.b), place(t.c));
                 for (int b = 0; b < bands; ++b) {
                     DrawItem &item = items[static_cast<std::size_t>(b)];
                     item.part = b;
