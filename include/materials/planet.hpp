@@ -13,4 +13,8 @@ namespace RayTracer {
 
     // sun mercury venus earth moon mars jupiter saturn uranus neptune
     const std::vector<std::string> &planetNames();
+
+    // The editor names a planet map "planet:NAME" where an image texture has a file path:
+    // loads either kind (throws like Image::loadPPM / planetImage).
+    std::shared_ptr<Image> loadTextureImage(const std::string &path);
 }

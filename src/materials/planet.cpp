@@ -202,3 +202,11 @@ std::shared_ptr<Image> RayTracer::planetImage(const std::string &name)
         image = paint(painter->second);
     return image;
 }
+
+std::shared_ptr<Image> RayTracer::loadTextureImage(const std::string &path)
+{
+    static const std::string PREFIX = "planet:";
+    if (path.compare(0, PREFIX.size(), PREFIX) == 0)
+        return planetImage(path.substr(PREFIX.size()));
+    return Image::loadPPM(path);
+}

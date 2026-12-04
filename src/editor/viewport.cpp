@@ -1,6 +1,7 @@
 #include "editor/viewport.hpp"
 #include "editor/viewport_internal.hpp"
 #include "materials/image.hpp"
+#include "materials/planet.hpp"
 #include "materials/texture.hpp"
 #include "utility/multithreading.hpp"
 #include <algorithm>
@@ -158,7 +159,7 @@ GLuint Viewport::texture(const std::string &path)
         return it->second;
     GLuint tex = 0;
     try {
-        auto img = RayTracer::Image::loadPPM(path);
+        auto img = RayTracer::loadTextureImage(path);
         int w = img->getWidth(), h = img->getHeight();
         std::vector<unsigned char> rgb(static_cast<std::size_t>(w) * h * 3);
         // Row 0 of the GL texture = top row of the image (t = 1 - v in the shader)
