@@ -497,7 +497,7 @@ bool SceneParser::parseObj(const std::vector<std::string> &tokens, State &state)
         reportError(state.file, state.lineNum, USAGE);
         return false;
     }
-    // "animate: flow" is for the wireframe of the mesh, the other morphs are refused
+    // "animate: flow" slides a tube mesh (wireframe or not) along itself, the other morphs are refused
     WireframeStyle style;
     auto &morphs = state.pendingMorphs;
     for (auto it = morphs.begin(); it != morphs.end();) {
@@ -523,22 +523,26 @@ bool SceneParser::parseObj(const std::vector<std::string> &tokens, State &state)
     Math::Vector4D color(v[4], v[5], v[6], alpha);
     const Material *material = state.pendingMaterial.get();
     bool wireframe = material != nullptr && material->wireRadius > 0.0;
-    if (!wireframe && (style.flowing || (material != nullptr && material->waves > 0))) {
-        reportError(state.file, state.lineNum, "'animate: flow' and 'material: wave' need 'material: wireframe'");
-        return false;
-    }
+    bool waves = material != nullptr && material->waves > 0;
     try {
         std::string path = resolvePath(state.file, tokens[1]);
         std::shared_ptr<IPrimitive> mesh;
-        if (wireframe) {
-            // The wire radius is in the units of the file, like the vertices
-            style.radius = material->wireRadius * v[3];
-            style.ringStep = material->wireRingStep;
+        if (wireframe || waves || style.flowing) {
             style.color = color;
-            style.waves = material->waves;
-            style.waveColor = material->waveColor;
-            style.waveSharpness = material->waveSharpness;
-            mesh = buildWireframe(loadOBJMesh(path, position, v[3]), style, state.settings.useBVH);
+            if (waves) {
+                style.waves = material->waves;
+                style.waveColor = material->waveColor;
+                style.waveSharpness = material->waveSharpness;
+            }
+            ObjMesh objMesh = loadOBJMesh(path, position, v[3]);
+            if (wireframe) {
+                // The wire radius is in the units of the file, like the vertices
+                style.radius = material->wireRadius * v[3];
+                style.ringStep = material->wireRingStep;
+                mesh = buildWireframe(objMesh, style, state.settings.useBVH);
+            } else {
+                mesh = buildTubeSurface(objMesh, style, state.settings.useBVH);
+            }
         } else {
             mesh = loadOBJ(path, position, v[3], color, state.settings.useBVH);
         }

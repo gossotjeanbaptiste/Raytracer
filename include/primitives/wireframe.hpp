@@ -5,8 +5,8 @@
 #include <memory>
 
 namespace RayTracer {
-    // How the edges of an .obj mesh are turned into wires ("material: wireframe", "material: wave",
-    // "animate: flow" before an "obj:" line).
+    // How an .obj mesh is turned into wires ("material: wireframe") and how its colours move
+    // ("material: wave", "animate: flow" before an "obj:" line; also without wireframe, see tubeSurface).
     struct WireframeStyle {
         double radius = 0.01;           // wire radius, same units as the mesh vertices
         int ringStep = 1;               // tube meshes: one ring out of N is kept
@@ -39,11 +39,23 @@ namespace RayTracer {
     // A tube stored ring by ring (each quad joins two neighbour vertices of a ring to the same two
     // of the next ring, like scenes/assets/torus_knot.obj) gets rings around the tube and rails
     // along it, and can have waves and flow: the vertices slide towards the next rings
-    // (interpolated) and the colours, taken at the same shifted position, travel with them.
+    // (interpolated) and each ring keeps its colour, so the waves travel with them.
     // The loop is seamless when the distance travelled is a whole number of waves.
     // Any other mesh gets one wire per face edge (no waves, no flow).
     // Throws std::runtime_error if the style cannot be applied to the mesh.
     WireCage wireframeCage(const ObjMesh &mesh, const WireframeStyle &style);
+
+    // Without wireframe: the faces of a tube mesh (two triangles per quad), slid by the flow and
+    // coloured by the waves like the cage. Throws std::runtime_error if the mesh is not a tube.
+    struct TubeTriangle {
+        Math::Point3D a;
+        Math::Point3D b;
+        Math::Point3D c;
+        Math::Vector4D color;
+        double wave = 0.0;
+    };
+    std::vector<TubeTriangle> tubeSurface(const ObjMesh &mesh, const WireframeStyle &style);
+    std::shared_ptr<Group> buildTubeSurface(const ObjMesh &mesh, const WireframeStyle &style, bool useBVH);
 
     // The cage as primitives: thin cylinders for the wires, small spheres at the joints, in a BVH.
     std::shared_ptr<Group> buildWireframe(const ObjMesh &mesh, const WireframeStyle &style, bool useBVH);

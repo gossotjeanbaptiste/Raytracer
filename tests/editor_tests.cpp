@@ -11,6 +11,8 @@
 #include "primitives/wireframe.hpp"
 #include "utility/multithreading.hpp"
 #include "utility/sceneparser.hpp"
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -379,6 +381,39 @@ static void testWireframe()
     check(openWires == 20 && closedWires == 24, "wireframe: an open tube keeps its edges, a closed one is a tube ("
         + std::to_string(openWires) + " / " + std::to_string(closedWires) + " wires)");
 
+    // Without wireframe: the solid tube, coloured by the waves and slid by the flow
+    Document solid = docFromText("camera: 0 0 -6.5 50 64 64\nambient: 1 255 255 255\nanimate: flow 10\n"
+                                 "material: wave 255 205 90 6 3\nobj: assets/torus_knot.obj 0 0 0 2.5 70 88 120\n");
+    MeshCache solidCache;
+    SceneView still = buildSceneView(solid, solidCache);
+    SceneView flowing = buildSceneView(solid, solidCache, 1.0, true, true);
+    std::size_t solidTriangles = 0;
+    for (const DrawItem &it : still.items)
+        solidTriangles += it.triangles.size();
+    std::string error;
+    bool engine = validateSceneText(solid.serialize(), "_solid.cfg", error);
+    check(engine && still.items.size() == 16 && solidTriangles > 0 && flowing.items.size() == 16
+        && flowing.items[0].triangles != still.items[0].triangles,
+        "solid obj tube: waves and flow without wireframe, in the engine and the view " + error);
+
+    // The waves must travel: the colour seen at one place of the knot changes with the time, and
+    // comes back after one whole wave (4 waves of 90 degrees at 45 degrees per second: 2 s)
+    auto colorAt = [](double time) {
+        RayTracer::Scene scene;
+        RayTracer::Camera camera;
+        RayTracer::RenderSettings settings;
+        settings.time = time;
+        std::stringstream silent;
+        RayTracer::SceneParser::loadSceneFromString("camera: 0 0 -9 50 64 64\nambient: 1 255 255 255\n"
+            "animate: flow 45\nmaterial: wave 255 205 90 4 3\nobj: assets/torus_knot.obj 0 0 0 2.5 70 88 120\n",
+            "_flow.cfg", scene, camera, settings, silent);
+        Math::Point3D at = RayTracer::loadOBJMesh("assets/torus_knot.obj", Math::Point3D(0, 0, 0), 2.5).vertices[0];
+        RayTracer::HitRecord hit = scene.raycast(RayTracer::Ray(Math::Point3D(at.x, at.y, -9), Math::Vector3D(0, 0, 1)));
+        return hit.hit ? hit.color.x : -1.0;
+    };
+    double start = colorAt(0.0), half = colorAt(0.5), loop = colorAt(2.0);
+    check(start >= 0.0 && std::abs(start - half) > 1.0 && std::abs(start - loop) < 1.0,
+        "animate: flow moves the waves of a solid obj tube, back in place after one wave");
 }
 
 // The engine against the reference images of the README (screenshots/): any change of a pixel fails

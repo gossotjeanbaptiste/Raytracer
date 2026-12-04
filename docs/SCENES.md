@@ -72,7 +72,7 @@ Le dossier [scenes/](../scenes/) contient une scène par fonctionnalité (`mater
 | `material: normalmap` | `FICHIER.ppm planar\|spherical\|cylindrical ÉCHELLE FORCE` |
 | `material: emissive` | (sans paramètre) : auto-éclairé, la couleur s'affiche telle quelle, sans tenir compte des lumières |
 | `material: wireframe` | `RAYON [PAS]` : `obj:` seulement. Le mesh devient une cage de fils (cylindres et sphères aux sommets) de ce rayon, en unités du fichier. Un tube rangé anneau par anneau (comme `assets/torus_knot.obj`) garde un anneau sur PAS |
-| `material: wave` | `r g b NOMBRE NETTETÉ` : avec `wireframe` sur un tube, la couleur passe de celle de l'objet à `r g b` en NOMBRE vagues le long du tube ; les crêtes sont plus fines quand NETTETÉ grandit |
+| `material: wave` | `r g b NOMBRE NETTETÉ` : `obj:` en forme de tube (plein, ou avec `wireframe`). La couleur passe de celle de l'objet à `r g b` en NOMBRE vagues le long du tube ; les crêtes sont plus fines quand NETTETÉ grandit |
 
 ## Animation
 
@@ -84,7 +84,7 @@ Le dossier [scenes/](../scenes/) contient une scène par fonctionnalité (`mater
 | `animate: swing` | `RX RY RZ PÉRIODE` : balancier, rotation (RX RY RZ) · sin(2π t / PÉRIODE) |
 | `animate: pulse` | `AMPLITUDE PÉRIODE` : échelle 1 + AMPLITUDE · sin(2π t / PÉRIODE), \|AMPLITUDE\| < 1 |
 | `animate: morph` | `PARAMÈTRE VALEUR PÉRIODE` : un paramètre de la primitive (nom de sa syntaxe : `power`, `radius`, `r`…) va jusqu'à VALEUR et revient, une fois par PÉRIODE (primitives seulement) |
-| `animate: flow` | `VITESSE` : `obj:` avec `wireframe` sur un tube. La cage et ses vagues glissent le long du tube, en degrés par seconde (360 = tout le tube). La boucle est parfaite quand la distance parcourue est un nombre entier de vagues |
+| `animate: flow` | `VITESSE` : `obj:` en forme de tube (plein, ou avec `wireframe`). Le tube et ses vagues (`material: wave`) glissent le long de sa courbe, en degrés par seconde (360 = tout le tube). La boucle est parfaite quand la distance parcourue est un nombre entier de vagues |
 
 Exemples : [scenes/animation.cfg](../scenes/animation.cfg) (toutes les animations), [scenes/mandelbulb_zoom.cfg](../scenes/mandelbulb_zoom.cfg) (`morph` de la puissance de la Mandelbulb) et [scenes/torus_knot_wire.cfg](../scenes/torus_knot_wire.cfg) (`wireframe`, `wave` et `flow`).
 
