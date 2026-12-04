@@ -17,6 +17,8 @@ namespace RayTracer {
         public:
             // Throws std::runtime_error with a readable message on failure.
             static std::shared_ptr<Image> loadPPM(const std::string &path);
+            // Image made by code: `pixels` row by row from the top, width * height of them.
+            static std::shared_ptr<Image> fromPixels(int width, int height, std::vector<Math::Vector3D> pixels);
 
             int getWidth() const { return width; }
             int getHeight() const { return height; }

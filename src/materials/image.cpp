@@ -68,6 +68,15 @@ std::shared_ptr<Image> Image::loadPPM(const std::string &path)
     return img;
 }
 
+std::shared_ptr<Image> Image::fromPixels(int width, int height, std::vector<Math::Vector3D> pixels)
+{
+    auto img = std::make_shared<Image>();
+    img->width = width;
+    img->height = height;
+    img->pixels = std::move(pixels);
+    return img;
+}
+
 Math::Vector3D Image::sample(double u, double v) const
 {
     u -= std::floor(u);
