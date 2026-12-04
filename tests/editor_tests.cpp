@@ -532,6 +532,23 @@ static void testAnimation()
         "gizmo rotation written before the 'animate:' lines, which are kept");
 }
 
+// Duration / fps of the timeline: the "animation:" line is added after the camera, then edited in place
+static void testAnimationTiming()
+{
+    Document doc = docFromText("camera: 0 0 -5 60 64 36\nambient: 1 255 255 255\nanimate: rotate 0 90 0\n"
+                               "sphere: 0 0 0 1 255 0 0\n");
+    bool added = setAnimationTiming(doc, 24, 30);
+    std::string afterAdd = doc.serialize();
+    bool edited = setAnimationTiming(doc, 6.5, 60);
+    bool unchanged = !setAnimationTiming(doc, 6.5, 60);
+    AnimationInfo info = animationInfo(doc);
+    std::string error;
+    check(added && afterAdd.rfind("camera: 0 0 -5 60 64 36\nanimation: 24 30\n", 0) == 0 && edited && unchanged
+        && info.defined && info.duration == 6.5 && info.fps == 60
+        && validateSceneText(doc.serialize(), "_timing.cfg", error),
+        "timeline duration / fps: 'animation:' added after the camera, then edited in place");
+}
+
 static void testNewScene()
 {
     Document doc = Document::createNew("_new_scene.cfg");
@@ -567,6 +584,7 @@ int main(int argc, char **argv)
     testFrustumCulling();
     testAnimation();
     testWireframe();
+    testAnimationTiming();
     testNewScene();
     testScreenshots();
     testRendererRestart("spheres.cfg", "../screenshots/spheres.ppm");

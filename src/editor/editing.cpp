@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <sstream>
 
@@ -314,6 +315,43 @@ NodePath Editor::insertNode(Document &doc, const NodePath &after, Node node)
     NodePath result = anchor;
     result.back() = index;
     return result;
+}
+
+bool Editor::setAnimationTiming(Document &doc, double duration, double fps)
+{
+    // The line read by animationInfo: the first one outside the included files
+    std::function<Node *(std::vector<Node> &)> find = [&](std::vector<Node> &list) -> Node * {
+        for (Node &n : list) {
+            if (n.kind == NodeKind::Setting && n.type() == "animation")
+                return &n;
+            if (n.kind == NodeKind::Group)
+                if (Node *found = find(n.children))
+                    return found;
+        }
+        return nullptr;
+    };
+    Node *node = find(doc.roots);
+    if (!node) {
+        Node created;
+        created.kind = NodeKind::Setting;
+        created.sourceFile = doc.path;
+        created.head.command = "animation";
+        created.head.args = {formatNumber(duration), formatNumber(fps)};
+        NodePath after;
+        for (std::size_t i = 0; i < doc.roots.size(); ++i)
+            if (doc.roots[i].kind == NodeKind::Setting && doc.roots[i].type() == "camera")
+                after = {static_cast<int>(i)};
+        if (after.empty()) // no camera: first line of the scene
+            doc.roots.insert(doc.roots.begin(), std::move(created));
+        else
+            insertNode(doc, after, std::move(created));
+        return true;
+    }
+    if (node->head.args.size() != 2)
+        node->head.args.resize(2, "1");
+    bool changed = setArgNumber(node->head, 0, duration);
+    changed |= setArgNumber(node->head, 1, fps);
+    return changed;
 }
 
 NodePath Editor::duplicateNode(Document &doc, const NodePath &path)

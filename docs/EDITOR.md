@@ -34,6 +34,7 @@
 ## Animation
 
 - **Lecture** : une barre apparaît en bas de la vue dès que la scène contient des lignes `animate:` : lecture / pause avec `Espace`, Stop pour revenir à t = 0, curseur de temps, vitesse, boucle.
+- **Durée et FPS** : réglables dans la barre ; ils écrivent la ligne `animation: DURÉE FPS` (ajoutée après la caméra si elle manque) et servent à la lecture et à l'export vidéo.
 - **Fluide** : pendant la lecture, seules des matrices de mouvement sont envoyées au GPU (environ 2 ms par image sur un GPU intégré). Les objets qui se déforment (`morph`, `flow`) sont remaillés en arrière-plan, en résolution réduite.
 - **Gizmo** : il modifie la position de repos, donc il n'est affiché qu'à t = 0 pour un objet animé.
 - **Exporter la vidéo…** : toute l'animation rendue par le raytracer, en vidéo MP4 ou en GIF animé, avec ffmpeg. La scène exportée est celle de l'éditeur, modifications non enregistrées comprises. Le bouton affiche la progression et permet d'annuler.

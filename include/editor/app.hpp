@@ -307,6 +307,7 @@ struct App {
     float timelineHeight() const;
 
     void timeline();
+    void animationTiming();
 
     // ---------------- Video export (app_video.cpp) ----------------
 
