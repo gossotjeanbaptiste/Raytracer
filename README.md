@@ -60,22 +60,49 @@ Toute la documentation technique (format des scènes, éditeur, architecture, ch
 
 Le projet tourne sous **Windows** et **Linux**.
 
-1. Installer **CMake** (3.20 ou plus), un compilateur **C++17** (Visual Studio sous Windows, Clang ou GCC sous Linux) et **GNU Make** (sous Windows : `winget install ezwinports.make`).
-2. Sous Linux, installer les paquets de développement X11 et OpenGL :
+### Windows
 
-```sh
-sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+1. Installer les outils, depuis un terminal PowerShell :
+
+```powershell
+winget install Microsoft.VisualStudio.2022.Community   # compilateur C++17 (MSVC)
+winget install Kitware.CMake                           # CMake 3.20 ou plus
+winget install ezwinports.make                         # GNU Make
+winget install Git.Git                                 # pour cloner le dépôt
+winget install Gyan.FFmpeg                             # (optionnel) export en vidéo ou en GIF
 ```
 
-3. Cloner le dépôt puis compiler depuis la racine :
+   Dans l'installeur de Visual Studio, cocher la charge de travail **« Développement Desktop en C++ »** (les *Build Tools for Visual Studio* suffisent aussi).
+
+2. Ouvrir un **nouveau** terminal (pour que le `PATH` soit à jour), cloner le dépôt puis compiler depuis la racine :
+
+```powershell
+make
+.\raytracer.exe scenes\epic.cfg
+```
+
+Rien d'autre à installer pour l'éditeur : OpenGL est fourni par les pilotes graphiques. Le mode cluster (`--worker`) n'est pas disponible sous Windows.
+
+### Linux
+
+1. Installer **CMake** (3.20 ou plus), un compilateur **C++17** (Clang ou GCC), **GNU Make**, et les paquets de développement X11 et OpenGL :
+
+```sh
+sudo apt install cmake build-essential libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+```
+
+2. Cloner le dépôt puis compiler depuis la racine :
 
 ```sh
 make
+./raytracer scenes/epic.cfg
 ```
 
-Le programme `raytracer` (`raytracer.exe` sous Windows) apparaît à la racine. GLFW et Dear ImGui sont téléchargés automatiquement à la première compilation.
+3. (Optionnel) Pour l'export en vidéo ou en GIF, installer [**ffmpeg**](https://ffmpeg.org/) : `sudo apt install ffmpeg`.
 
-4. (Optionnel) Pour l'export en vidéo ou en GIF, installer [**ffmpeg**](https://ffmpeg.org/) : `winget install Gyan.FFmpeg` sous Windows, `sudo apt install ffmpeg` sous Linux.
+### Dans les deux cas
+
+Le programme `raytracer` (`raytracer.exe` sous Windows) apparaît à la racine. La première compilation a besoin d'internet : GLFW et Dear ImGui sont téléchargés automatiquement. Sans `make` : `cmake -S . -B build`, puis `cmake --build build --config Release`.
 
 ## Utilisation
 
