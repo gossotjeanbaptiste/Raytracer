@@ -22,6 +22,9 @@
 static const char *OUTPUT_FILE = "output.ppm";
 static const int EXIT_ERROR = 84;
 
+// --cpu, --hybrid and --antialiasing: the settings every render starts from
+static RayTracer::RenderSettings options;
+
 void printCliUsage(std::ostream &out)
 {
     out << "Rendering without a window:\n"
@@ -32,7 +35,12 @@ void printCliUsage(std::ostream &out)
         << "\t./raytracer SCENE_FILE --video FILE.mp4|FILE.gif\n"
         << "\t\twrites the animation as a video (MP4) or an animated GIF, with ffmpeg\n"
         << "\t./raytracer --worker PORT\n"
-        << "\t\tcluster worker (see 'cluster:' in the scene file)\n";
+        << "\t\tcluster worker (see 'cluster:' in the scene file)\n"
+        << "\tOptions of every render:\n"
+        << "\t\t--cpu            on the processor only (the graphics card is used when there is one)\n"
+        << "\t\t--hybrid         on the graphics card and the processor at the same time\n"
+        << "\t\t--antialiasing N | --antialiasing adaptive DEPTH THRESHOLD\n"
+        << "\t\t                 replaces the 'antialiasing:' line of the scene\n";
 }
 
 bool isCliRequest(int argc, char **argv)
@@ -70,13 +78,24 @@ static bool parseTime(const char *text, double &value)
     return end != text && *end == '\0' && std::isfinite(value) && value >= 0.0;
 }
 
+// "GPU: name" or "CPU (N threads)", and why not the GPU when it was not disabled
+static std::string describe(const RayTracer::RenderReport &report)
+{
+    if (report.gpu)
+        return "GPU: " + report.device;
+    if (report.gpuError.empty() || report.gpuError == "disabled")
+        return report.device;
+    return report.device + ", GPU not used: " + report.gpuError;
+}
+
 // Loads the scene at `time` and renders it (locally when animating: cluster workers
 // would read the scene at time 0).
 static bool renderAt(const char *path, double time, bool allowCluster, std::vector<Math::Vector3D> &pixels,
-    RayTracer::RenderSettings &settings)
+    RayTracer::RenderSettings &settings, RayTracer::RenderReport &report)
 {
     RayTracer::Scene scene;
     RayTracer::Camera camera;
+    settings = options;
     // Debug switch used to measure the speed-up of the space partitioning.
     const char *noBVH = std::getenv("RAYTRACER_NO_BVH");
     settings.useBVH = !(noBVH && std::strcmp(noBVH, "1") == 0);
@@ -89,11 +108,15 @@ static bool renderAt(const char *path, double time, bool allowCluster, std::vect
         std::ifstream file(path);
         std::stringstream text;
         text << file.rdbuf();
+        // The workers read the scene text themselves: its last antialiasing line wins
+        if (settings.fixedAntialiasing)
+            text << "\nantialiasing: " << RayTracer::SceneParser::antialiasingArgs(settings) << "\n";
         pixels = RayTracer::Cluster::render(scene, camera, settings, text.str(), path);
+        report.device = "cluster";
         return true;
     }
 #endif
-    pixels = RayTracer::renderMultithreaded(scene, camera, settings);
+    pixels = RayTracer::render(scene, camera, settings, &report);
     return true;
 }
 
@@ -119,10 +142,11 @@ static int renderAnimation(const char *path, const std::string &directory)
         return EXIT_ERROR;
     }
     auto start = std::chrono::steady_clock::now();
+    RayTracer::RenderReport report;
     for (int i = 0; i < frames; ++i) {
         RayTracer::RenderSettings settings;
         std::vector<Math::Vector3D> pixels;
-        if (!renderAt(path, i / probe.animationFps, false, pixels, settings))
+        if (!renderAt(path, i / probe.animationFps, false, pixels, settings, report))
             return EXIT_ERROR;
         std::ostringstream name;
         name << "frame_" << std::setw(4) << std::setfill('0') << i << ".ppm";
@@ -132,7 +156,8 @@ static int renderAnimation(const char *path, const std::string &directory)
         std::cout << "\rFrame " << (i + 1) << " / " << frames << std::flush;
     }
     double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    std::cout << "\n" << frames << " frames written to " << directory << "/ in " << seconds << " s\n"
+    std::cout << "\n" << frames << " frames written to " << directory << "/ in " << seconds << " s ("
+              << describe(report) << ")\n"
               << "Video directly (MP4 or GIF): ./raytracer " << path << " --video animation.mp4\n";
     return 0;
 }
@@ -150,17 +175,19 @@ static int renderVideo(const char *path, const std::string &file)
     auto start = std::chrono::steady_clock::now();
     int total = 0;
     std::string error;
+    RayTracer::RenderReport report;
     bool ok = RayTracer::Video::exportAnimation(text.str(), path, file, [&total](int done, int frames) {
         total = frames;
         std::cout << "\rFrame " << done << " / " << frames << std::flush;
         return true;
-    }, error);
+    }, error, options, &report);
     if (!ok) {
         std::cerr << (total > 0 ? "\n" : "") << "Error: " << error << "\n";
         return EXIT_ERROR;
     }
     double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    std::cout << "\n" << total << " frames written to " << file << " in " << seconds << " s\n";
+    std::cout << "\n" << total << " frames written to " << file << " in " << seconds << " s (" << describe(report)
+              << ")\n";
     return 0;
 }
 
@@ -204,6 +231,21 @@ static int run(int argc, char **argv)
                 return EXIT_ERROR;
             }
             return runWorker(argv[i + 1]);
+        } else if (a == "--cpu") {
+            options.useGpu = false;
+        } else if (a == "--hybrid") {
+            options.hybrid = true;
+        } else if (a == "--antialiasing" && i + 1 < argc) {
+            std::vector<std::string> args = {argv[++i]};
+            if (args[0] == "adaptive")
+                for (int k = 0; k < 2 && i + 1 < argc; ++k)
+                    args.push_back(argv[++i]);
+            std::string error;
+            if (!RayTracer::SceneParser::parseAntialiasingArgs(args, options, error)) {
+                std::cerr << "Error: --antialiasing: " << error << "\n";
+                return EXIT_ERROR;
+            }
+            options.fixedAntialiasing = true;
         } else if (a == "--output" || a == "-o") {
             output = takesValue(i, argc, argv) ? argv[++i] : OUTPUT_FILE;
         } else if (a == "--animate") {
@@ -240,13 +282,14 @@ static int run(int argc, char **argv)
     auto start = std::chrono::steady_clock::now();
     RayTracer::RenderSettings settings;
     std::vector<Math::Vector3D> pixels;
-    if (!renderAt(scene.c_str(), time, time == 0.0, pixels, settings))
+    RayTracer::RenderReport report;
+    if (!renderAt(scene.c_str(), time, time == 0.0, pixels, settings, report))
         return EXIT_ERROR;
     double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     if (!writePPM(output, pixels, settings.width, settings.height))
         return EXIT_ERROR;
     std::cout << "Image generated: " << output << " ("
-              << settings.width << "x" << settings.height << ") in " << seconds << " s\n";
+              << settings.width << "x" << settings.height << ") in " << seconds << " s (" << describe(report) << ")\n";
     return 0;
 }
 

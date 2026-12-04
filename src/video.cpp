@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <future>
+#include <memory>
 #include <sstream>
 #include <vector>
 #ifdef _WIN32
@@ -66,17 +68,23 @@ namespace {
                "-movflags +faststart";
     }
 
-    bool renderFrame(const std::string &text, const std::string &path, double time, std::vector<unsigned char> &rgb,
-        RenderSettings &settings)
-    {
+    // The scene at one time of the animation
+    struct Frame {
         Scene scene;
         Camera camera;
-        settings.time = time;
-        settings.ignoreCluster = true; // workers would read the scene at time 0
-        if (!SceneParser::loadSceneFromString(text, path, scene, camera, settings))
-            return false;
-        rgb = toRGB(renderMultithreaded(scene, camera, settings));
-        return true;
+        RenderSettings settings;
+        bool valid = false;
+    };
+
+    std::unique_ptr<Frame> loadFrame(const std::string &text, const std::string &path, double time,
+        const RenderSettings &options)
+    {
+        auto frame = std::make_unique<Frame>();
+        frame->settings = options;
+        frame->settings.time = time;
+        frame->settings.ignoreCluster = true; // workers would read the scene at time 0
+        frame->valid = SceneParser::loadSceneFromString(text, path, frame->scene, frame->camera, frame->settings);
+        return frame;
     }
 }
 
@@ -118,16 +126,16 @@ bool Video::ffmpegAvailable(std::string &error)
 }
 
 bool Video::exportAnimation(const std::string &text, const std::string &path, const std::string &file,
-    const Progress &progress, std::string &error)
+    const Progress &progress, std::string &error, const RenderSettings &options, RenderReport *report)
 {
     if (!supportedFile(file, error) || !ffmpegAvailable(error))
         return false;
-    RenderSettings first;
-    std::vector<unsigned char> rgb;
-    if (!renderFrame(text, path, 0.0, rgb, first)) {
+    std::unique_ptr<Frame> current = loadFrame(text, path, 0.0, options);
+    if (!current->valid) {
         error = "invalid scene (see the messages above)";
         return false;
     }
+    const RenderSettings first = current->settings;
     const double fps = first.animationFps;
     const int frames = std::max(1, static_cast<int>(std::lround(first.animationDuration * fps)));
 
@@ -149,15 +157,22 @@ bool Video::exportAnimation(const std::string &text, const std::string &path, co
         return false;
     }
     bool ok = true;
+    std::future<std::unique_ptr<Frame>> next;
     for (int i = 0; i < frames && ok; ++i) {
         if (i > 0) {
-            RenderSettings settings;
-            if (!renderFrame(text, path, i / fps, rgb, settings)) {
+            current = next.get();
+            if (!current->valid) {
                 error = "invalid scene at t = " + std::to_string(i / fps) + " s";
                 ok = false;
                 break;
             }
         }
+        // The next scene is read while this one renders (the GPU then never waits for the parser)
+        if (i + 1 < frames)
+            next = std::async(std::launch::async, loadFrame, std::cref(text), std::cref(path), (i + 1) / fps,
+                std::cref(options));
+        std::vector<unsigned char> rgb = toRGB(render(current->scene, current->camera, current->settings, report));
+        current.reset();
         if (std::fwrite(rgb.data(), 1, rgb.size(), pipe) != rgb.size()) {
             error = "ffmpeg stopped while receiving the frames (see its message above)";
             ok = false;
@@ -166,6 +181,8 @@ bool Video::exportAnimation(const std::string &text, const std::string &path, co
             ok = false;
         }
     }
+    if (next.valid())
+        next.wait(); // cancelled or failed: the scene being read refers to `text` and `path`
     int status = pclose(pipe);
     if (ok && exitCode(status) != 0) {
         error = "ffmpeg failed (exit code " + std::to_string(exitCode(status)) + ")";

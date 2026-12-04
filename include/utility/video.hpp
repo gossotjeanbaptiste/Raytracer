@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <string>
+#include "multithreading.hpp"
 
 namespace RayTracer {
     // Video export: every frame of the animation of a scene ("animation: DURATION FPS") is
@@ -21,8 +22,12 @@ namespace RayTracer {
         using Progress = std::function<bool(int, int)>;
 
         // `text` is the scene and `path` its file name (relative paths of textures, .obj, include:).
+        // `options` gives how each frame is rendered (RayTracer::render): useGpu, hybrid,
+        // hybridThreads, and an antialiasing that replaces the scene's (fixedAntialiasing).
+        // `report` tells which processor rendered the last frame.
         // Returns false + `error` on failure or when cancelled (the partial file is removed).
         bool exportAnimation(const std::string &text, const std::string &path, const std::string &file,
-            const Progress &progress, std::string &error);
+            const Progress &progress, std::string &error, const RenderSettings &options = RenderSettings(),
+            RenderReport *report = nullptr);
     }
 }
