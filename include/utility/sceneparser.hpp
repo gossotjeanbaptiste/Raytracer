@@ -26,6 +26,13 @@ namespace RayTracer {
             static bool loadSceneFromString(const std::string &text, const std::string &filename,
                 Scene &scene, Camera &camera, RenderSettings &settings, std::ostream &log = std::cerr);
 
+            // The arguments of an "antialiasing:" line ({"2"} or {"adaptive", "2", "16"}) into
+            // `settings`; false + `error` if they are invalid. Shared with --antialiasing.
+            static bool parseAntialiasingArgs(const std::vector<std::string> &args, RenderSettings &settings,
+                std::string &error);
+            // The antialiasing of `settings` as the arguments of an "antialiasing:" line
+            static std::string antialiasingArgs(const RenderSettings &settings);
+
             // Shared with the editor, so that both read the same included files
             static constexpr std::size_t MAX_INCLUDE_DEPTH = 16;
             // Paths in a scene file are relative to that scene file.
