@@ -23,7 +23,7 @@ namespace RayTracer {
 
         bool emissive = false;                 // self-lit: the colour is shown as is, lights ignored
 
-        // Read when an .obj is loaded (see primitives/wireframe.hpp), not when shading.
+        // Read when an obj, torus or mobius is built (see primitives/wireframe.hpp), not when shading.
         double wireRadius = 0.0;               // > 0: the mesh becomes a cage of wires of this radius
         int wireRingStep = 1;                  // tube meshes: one ring out of N is kept
         int waves = 0;                         // > 0: waves of waveColor along the tube

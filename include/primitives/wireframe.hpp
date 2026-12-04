@@ -3,6 +3,8 @@
 #include "group.hpp"
 #include "../utility/objloader.hpp"
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace RayTracer {
     // How an .obj mesh is turned into wires ("material: wireframe") and how its colours move
@@ -36,17 +38,35 @@ namespace RayTracer {
         std::vector<Joint> joints;
     };
 
-    // A tube stored ring by ring (each quad joins two neighbour vertices of a ring to the same two
-    // of the next ring, like scenes/assets/torus_knot.obj) gets rings around the tube and rails
-    // along it, and can have waves and flow: the vertices slide towards the next rings
-    // (interpolated) and each ring keeps its colour, so the waves travel with them.
-    // The loop is seamless when the distance travelled is a whole number of waves.
-    // Any other mesh gets one wire per face edge (no waves, no flow).
+    // A tube described ring by ring: rings x sides vertices, ring after ring. The section of a ring
+    // is a loop (a tube) or a segment (a strip); a twisted tube joins its last ring to the first one
+    // reversed across (the Möbius strip).
+    struct TubeMesh {
+        std::vector<Math::Point3D> vertices;
+        std::size_t sides = 0;
+        bool closedAround = true;
+        bool twisted = false;
+        std::size_t rings() const { return sides > 0 ? vertices.size() / sides : 0; }
+    };
+
+    // An .obj mesh as a tube: each quad joins two neighbour vertices of a ring to the same two of
+    // the next ring, the last ring to the first (like scenes/assets/torus_knot.obj). False otherwise.
+    bool objTube(const ObjMesh &mesh, TubeMesh &tube);
+    // The torus and the Möbius strip as tubes, from the values of their scene line (the ones that
+    // can flow along themselves). `forWires`: fewer rings and sides, for a readable cage.
+    bool primitiveHasTube(const std::string &type);
+    bool primitiveTube(const std::string &type, const std::vector<double> &values, bool forWires, TubeMesh &tube);
+
+    // A tube gets rings around it and rails along it, and can have waves and flow: the vertices
+    // slide towards the next rings (interpolated) and each ring keeps its colour, so the waves
+    // travel with them. The loop is seamless when the distance travelled is a whole
+    // number of waves. Any other .obj mesh gets one wire per face edge (no waves, no flow).
     // Throws std::runtime_error if the style cannot be applied to the mesh.
     WireCage wireframeCage(const ObjMesh &mesh, const WireframeStyle &style);
+    WireCage wireframeCage(const TubeMesh &tube, const WireframeStyle &style);
 
-    // Without wireframe: the faces of a tube mesh (two triangles per quad), slid by the flow and
-    // coloured by the waves like the cage. Throws std::runtime_error if the mesh is not a tube.
+    // Without wireframe: the faces of a tube (two triangles per quad), slid by the flow and
+    // coloured by the waves like the cage. Throws std::runtime_error if the .obj is not a tube.
     struct TubeTriangle {
         Math::Point3D a;
         Math::Point3D b;
@@ -55,8 +75,9 @@ namespace RayTracer {
         double wave = 0.0;
     };
     std::vector<TubeTriangle> tubeSurface(const ObjMesh &mesh, const WireframeStyle &style);
-    std::shared_ptr<Group> buildTubeSurface(const ObjMesh &mesh, const WireframeStyle &style, bool useBVH);
+    std::vector<TubeTriangle> tubeSurface(const TubeMesh &tube, const WireframeStyle &style);
+    std::shared_ptr<Group> buildTubeSurface(const std::vector<TubeTriangle> &triangles, bool useBVH);
 
     // The cage as primitives: thin cylinders for the wires, small spheres at the joints, in a BVH.
-    std::shared_ptr<Group> buildWireframe(const ObjMesh &mesh, const WireframeStyle &style, bool useBVH);
+    std::shared_ptr<Group> buildWireframe(const WireCage &cage, double radius, bool useBVH);
 }

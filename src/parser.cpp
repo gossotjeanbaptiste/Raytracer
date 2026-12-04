@@ -181,7 +181,7 @@ bool SceneParser::parseMaterial(const std::vector<std::string> &tokens, State &s
         "'material: phong KS SHININESS', 'material: chessboard r g b r g b SIZE', "
         "'material: perlin r g b r g b SCALE', 'material: texture FILE.ppm planar|spherical|cylindrical SCALE', "
         "'material: normalmap FILE.ppm planar|spherical|cylindrical SCALE STRENGTH', 'material: emissive', "
-        "'material: wireframe RADIUS [RING_STEP]' or 'material: wave r g b COUNT SHARPNESS' (the last two: obj only)";
+        "'material: wireframe RADIUS [RING_STEP]' or 'material: wave r g b COUNT SHARPNESS' (the last two: obj, torus and mobius)";
     if (tokens.size() < 2) {
         reportError(state.file, state.lineNum, USAGE);
         return false;
@@ -344,12 +344,51 @@ bool SceneParser::parseBackground(const std::vector<double> &v, State &state)
 
 // ============ SCENE GRAPH ============
 
-// "material: wireframe" and "material: wave" change how an .obj is built: elsewhere they do nothing
+// "material: wireframe" and "material: wave" change how an obj, a torus or a mobius is built:
+// elsewhere they do nothing
 static void warnObjOnlyMaterial(const std::shared_ptr<Material> &material, const std::string &what,
     const std::string &file, int line)
 {
     if (material && (material->wireRadius > 0.0 || material->waves > 0))
-        reportWarning(file, line, "'material: wireframe' / 'material: wave' only apply to an obj, ignored on " + what);
+        reportWarning(file, line, "'material: wireframe' / 'material: wave' only apply to an obj, a torus or a mobius, "
+            "ignored on " + what);
+}
+
+// Colour (and alpha) of a primitive line: the values named "r g b [alpha]" in its usage
+static Math::Vector4D colorFromUsage(const std::vector<double> &values, const std::string &usage)
+{
+    std::istringstream in(usage);
+    std::size_t i = 0;
+    for (std::string token; in >> token && token != "r";)
+        ++i;
+    if (i + 2 >= values.size())
+        return Math::Vector4D(255, 255, 255, 1);
+    return Math::Vector4D(values[i], values[i + 1], values[i + 2], i + 3 < values.size() ? values[i + 3] : 1.0);
+}
+
+// "animate: flow" lines (kept with the morphs) moved into the style: they slide a tube along itself
+static void takeFlow(std::vector<Morph> &morphs, WireframeStyle &style)
+{
+    for (auto it = morphs.begin(); it != morphs.end();) {
+        if (it->param != FLOW_PARAM) {
+            ++it;
+            continue;
+        }
+        style.flowing = true;
+        style.flow += it->target;
+        it = morphs.erase(it);
+    }
+}
+
+// The colours of "material: wave" (if any) on an object of colour `color`
+static void takeWaves(const Material *material, const Math::Vector4D &color, WireframeStyle &style)
+{
+    style.color = color;
+    if (material != nullptr && material->waves > 0) {
+        style.waves = material->waves;
+        style.waveColor = material->waveColor;
+        style.waveSharpness = material->waveSharpness;
+    }
 }
 
 // Wraps a freshly created object with the pending material and transform
@@ -499,16 +538,7 @@ bool SceneParser::parseObj(const std::vector<std::string> &tokens, State &state)
     }
     // "animate: flow" slides a tube mesh (wireframe or not) along itself, the other morphs are refused
     WireframeStyle style;
-    auto &morphs = state.pendingMorphs;
-    for (auto it = morphs.begin(); it != morphs.end();) {
-        if (it->param != FLOW_PARAM) {
-            ++it;
-            continue;
-        }
-        style.flowing = true;
-        style.flow += it->target;
-        it = morphs.erase(it);
-    }
+    takeFlow(state.pendingMorphs, style);
     if (!refuseMorphs("an obj file", state))
         return false;
     std::vector<double> v;
@@ -528,20 +558,15 @@ bool SceneParser::parseObj(const std::vector<std::string> &tokens, State &state)
         std::string path = resolvePath(state.file, tokens[1]);
         std::shared_ptr<IPrimitive> mesh;
         if (wireframe || waves || style.flowing) {
-            style.color = color;
-            if (waves) {
-                style.waves = material->waves;
-                style.waveColor = material->waveColor;
-                style.waveSharpness = material->waveSharpness;
-            }
+            takeWaves(material, color, style);
             ObjMesh objMesh = loadOBJMesh(path, position, v[3]);
             if (wireframe) {
                 // The wire radius is in the units of the file, like the vertices
                 style.radius = material->wireRadius * v[3];
                 style.ringStep = material->wireRingStep;
-                mesh = buildWireframe(objMesh, style, state.settings.useBVH);
+                mesh = buildWireframe(wireframeCage(objMesh, style), style.radius, state.settings.useBVH);
             } else {
-                mesh = buildTubeSurface(objMesh, style, state.settings.useBVH);
+                mesh = buildTubeSurface(tubeSurface(objMesh, style), state.settings.useBVH);
             }
         } else {
             mesh = loadOBJ(path, position, v[3], color, state.settings.useBVH);
@@ -626,6 +651,14 @@ bool SceneParser::parseLine(const std::string &rawLine, State &state)
     if (const auto *entry = defaultPrimitiveFactory().find(name)) {
         if (!checkArgCount<IPrimitive>(*entry, name, values.size(), state.file, state.lineNum))
             return false;
+        WireframeStyle style;
+        takeFlow(state.pendingMorphs, style);
+        if (style.flowing && !primitiveHasTube(name)) {
+            state.pendingMorphs.clear();
+            reportError(state.file, state.lineNum, "'animate: flow' applies to an obj, a torus or a mobius, not to '"
+                + name + ":' (nothing to slide along)");
+            return false;
+        }
         if (!state.pendingMorphs.empty()) {
             // The value moves between the written one and the target: both ends must be valid,
             // so that every frame of the animation is (not only the one at the current time).
@@ -644,12 +677,38 @@ bool SceneParser::parseLine(const std::string &rawLine, State &state)
                 return false;
             }
         }
-        warnObjOnlyMaterial(state.pendingMaterial, "'" + name + ":'", state.file, state.lineNum);
+        if (!primitiveHasTube(name))
+            warnObjOnlyMaterial(state.pendingMaterial, "'" + name + ":'", state.file, state.lineNum);
         auto created = entry->create(values);
         if (!created.object) {
             reportError(state.file, state.lineNum, "invalid values for '" + name + ":' (expected: "
                 + entry->usage + ")");
             return false;
+        }
+        // A torus / mobius with "material: wireframe" or "material: wave" becomes its tube
+        // (wires, or faces coloured by the waves), which "animate: flow" slides along itself.
+        const Material *material = state.pendingMaterial.get();
+        bool wire = material != nullptr && material->wireRadius > 0.0;
+        bool waves = material != nullptr && material->waves > 0;
+        if (primitiveHasTube(name) && (wire || waves)) {
+            takeWaves(material, colorFromUsage(values, entry->usage), style);
+            TubeMesh tube;
+            primitiveTube(name, values, wire, tube);
+            try {
+                if (wire) {
+                    style.ringStep = material->wireRingStep;
+                    created.object = buildWireframe(wireframeCage(tube, style), material->wireRadius,
+                        state.settings.useBVH);
+                } else {
+                    created.object = buildTubeSurface(tubeSurface(tube, style), state.settings.useBVH);
+                }
+            } catch (const std::exception &e) {
+                reportError(state.file, state.lineNum, e.what());
+                return false;
+            }
+        } else if (style.flowing) {
+            reportWarning(state.file, state.lineNum, "'animate: flow' alone does not change how the '" + name
+                + ":' looks: add 'material: wave' or 'material: wireframe' to see it slide");
         }
         return addPrimitive(created.object, created.pivot, state);
     }
