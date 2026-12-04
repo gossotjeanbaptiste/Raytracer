@@ -7,6 +7,7 @@
 #include "editor/orbitcamera.hpp"
 #include "editor/renderjob.hpp"
 #include "editor/sceneview.hpp"
+#include "materials/planet.hpp"
 #include "primitives/animation.hpp"
 #include "primitives/asteroids.hpp"
 #include "primitives/wireframe.hpp"
@@ -650,6 +651,42 @@ static void testAsteroids()
         + std::to_string(triangles) + " triangles), a fractional count refused");
 }
 
+// "material: planet NAME": a shared procedural map, no seam at the date line, in the engine and the view
+static void testPlanets()
+{
+    bool seamless = true, shared = true;
+    for (const std::string &name : RayTracer::planetNames()) {
+        auto map = RayTracer::planetImage(name);
+        shared = shared && map == RayTracer::planetImage(name) && map->getWidth() == 2 * map->getHeight();
+        // Across the date line (last column -> first) the colours change no more than between two
+        // neighbour columns elsewhere
+        const double w = map->getWidth(), h = map->getHeight();
+        double seam = 0.0, inside = 0.0;
+        for (int row = 0; row < map->getHeight(); ++row) {
+            double v = (row + 0.5) / h;
+            seam += (map->sample((w - 0.5) / w, v) - map->sample(0.5 / w, v)).length();
+            inside += (map->sample(0.5 / w, v) - map->sample(1.5 / w, v)).length();
+        }
+        seamless = seamless && seam <= 1.5 * inside + 1.0;
+        if (seam > 1.5 * inside + 1.0)
+            std::cout << "  seam of " << name << ": " << seam << " against " << inside << "\n";
+    }
+    Math::Vector3D pole = RayTracer::planetImage("earth")->sample(0.3, 0.999);
+    check(seamless && shared && pole.x > 200 && pole.z > 200, "planet maps: shared, no seam, white Earth poles");
+
+    std::string error;
+    const std::string head = "camera: 0 0 -5 60 64 36\nambient: 1 255 255 255\n";
+    Document doc = docFromText(head + "material: planet mars\nsphere: 0 0 0 1 255 255 255\n");
+    bool engine = validateSceneText(doc.serialize(), "_planet.cfg", error);
+    bool refused = !validateSceneText(head + "material: planet pluto\nsphere: 0 0 0 1 255 255 255\n", "_planet.cfg", error);
+    MeshCache cache;
+    SceneView view = buildSceneView(doc, cache);
+    bool drawn = view.items.size() == 1 && view.items[0].texture == DrawItem::Image
+        && view.items[0].imagePath == "planet:mars" && view.items[0].mapping == 1;
+    check(engine && refused && drawn, "material: planet in the engine and the view, an unknown name refused");
+
+}
+
 // Duration / fps of the timeline: the "animation:" line is added after the camera, then edited in place
 static void testAnimationTiming()
 {
@@ -704,6 +741,7 @@ int main(int argc, char **argv)
     testWireframe();
     testPrimitiveTubes();
     testAsteroids();
+    testPlanets();
     testAnimationTiming();
     testNewScene();
     testScreenshots();

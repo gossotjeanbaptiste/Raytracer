@@ -2,6 +2,7 @@
 #include "utility/factory.hpp"
 #include "utility/objloader.hpp"
 #include "primitives/group.hpp"
+#include "materials/planet.hpp"
 #include "primitives/asteroids.hpp"
 #include "primitives/wireframe.hpp"
 #include <algorithm>
@@ -182,6 +183,7 @@ bool SceneParser::parseMaterial(const std::vector<std::string> &tokens, State &s
         "'material: phong KS SHININESS', 'material: chessboard r g b r g b SIZE', "
         "'material: perlin r g b r g b SCALE', 'material: texture FILE.ppm planar|spherical|cylindrical SCALE', "
         "'material: normalmap FILE.ppm planar|spherical|cylindrical SCALE STRENGTH', 'material: emissive', "
+        "'material: planet NAME' (sun, mercury, venus, earth, moon, mars, jupiter, saturn, uranus, neptune), "
         "'material: wireframe RADIUS [RING_STEP]' or 'material: wave r g b COUNT SHARPNESS' (the last two: obj, torus and mobius), 'material: asteroids COUNT SIZE [SEED]' (torus)";
     if (tokens.size() < 2) {
         reportError(state.file, state.lineNum, USAGE);
@@ -222,6 +224,21 @@ bool SceneParser::parseMaterial(const std::vector<std::string> &tokens, State &s
             m.normalMap = img;
             m.normalStrength = v[1];
         }
+        return true;
+    }
+
+    if (type == "planet") {
+        if (tokens.size() != 3) {
+            reportError(state.file, state.lineNum, USAGE);
+            return false;
+        }
+        try {
+            m.texture = std::make_shared<ImageTexture>(planetImage(tokens[2]));
+        } catch (const std::exception &e) {
+            reportError(state.file, state.lineNum, e.what());
+            return false;
+        }
+        m.mapping = UVMapping::Spherical;
         return true;
     }
 

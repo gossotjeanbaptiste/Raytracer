@@ -1,5 +1,6 @@
 #include "editor/sceneview.hpp"
 #include "materials/image.hpp"
+#include "materials/planet.hpp"
 #include "primitives/animation.hpp"
 #include "primitives/mandelbulb.hpp"
 #include "primitives/asteroids.hpp"
@@ -271,7 +272,7 @@ namespace {
                 if (it == cache.imageColors.end()) {
                     std::array<float, 3> c = {0.7f, 0.7f, 0.7f};
                     try {
-                        auto img = RayTracer::Image::loadPPM(path);
+                        auto img = RayTracer::loadTextureImage(path);
                         Vector3D sum(0, 0, 0);
                         for (int j = 0; j < 16; ++j)
                             for (int i = 0; i < 16; ++i)
@@ -324,6 +325,13 @@ namespace {
                         m.mapping = mappingIndex(l.args[2]);
                         if (lineNumbers(l, v, 3) && v.size() == 1)
                             m.uvScale = float(v[0]);
+                        averageImageColor(m.imagePath, m.color);
+                        m.hasColor = true;
+                    } else if (type == "planet" && l.args.size() == 2) {
+                        m.texture = DrawItem::Image;
+                        m.imagePath = "planet:" + l.args[1]; // see RayTracer::loadTextureImage
+                        m.mapping = 1;
+                        m.uvScale = 1.0f;
                         averageImageColor(m.imagePath, m.color);
                         m.hasColor = true;
                     } else if (type == "normalmap" && l.args.size() == 5) {

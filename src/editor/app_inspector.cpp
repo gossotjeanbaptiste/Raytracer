@@ -1,5 +1,6 @@
 // Editor: inspector of the selected object (parameters, transform / animate / material lines).
 #include "editor/app.hpp"
+#include "materials/planet.hpp"
 #include "primitives/wireframe.hpp"
 
 using Math::Matrix4;
@@ -54,7 +55,7 @@ static std::vector<const char *> prefixKinds(const std::string &command, const N
         return kinds;
     }
     std::vector<const char *> kinds = {"reflection", "refraction", "phong", "chessboard", "perlin", "texture",
-        "normalmap", "emissive"};
+        "normalmap", "emissive", "planet"};
     if (obj) {
         kinds.push_back("wireframe");
         kinds.push_back("wave");
@@ -347,6 +348,23 @@ void App::prefixLine(Node &node, std::size_t i)
         col("Couleur A", 0);
         col("Couleur B", 3);
         num(kind == "chessboard" ? "Taille des cases" : "Échelle", 6, 1, 0.005, 0.0001, 1e9);
+    } else if (kind == "planet") {
+        const std::vector<std::string> &names = RayTracer::planetNames();
+        int current = 0;
+        for (std::size_t k = 0; k < names.size(); ++k)
+            if (l.args.size() > 1 && l.args[1] == names[k])
+                current = int(k);
+        if (ImGui::BeginCombo("Astre", names[std::size_t(current)].c_str())) {
+            for (std::size_t k = 0; k < names.size(); ++k)
+                if (ImGui::Selectable(names[k].c_str(), int(k) == current) && l.args.size() > 1) {
+                    ensureSnapshot();
+                    l.args[1] = names[k];
+                    l.markEdited();
+                    rebuild();
+                    endGesture();
+                }
+            ImGui::EndCombo();
+        }
     } else if (kind == "texture" || kind == "normalmap") {
         textArg("Image (.ppm)", l, 1);
         int mapping = l.args.size() > 2 ? (l.args[2] == "spherical" ? 1 : l.args[2] == "cylindrical" ? 2 : 0) : 0;
