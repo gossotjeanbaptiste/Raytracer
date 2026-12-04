@@ -1,4 +1,5 @@
 #include "lights/pointlight.hpp"
+#include "gpu/gpuscene.hpp"
 #include "utility/scene.hpp"
 
 using namespace RayTracer;
@@ -21,4 +22,9 @@ LightContribution PointLight::illuminate(const HitRecord &hit, const Scene &scen
     Ray shadowRay(hit.point + hit.normal * Scene::SHADOW_EPSILON, toLight);
     double visibility = scene.transmittance(shadowRay, distance);
     return phongShading(hit, toLight, toViewer, color * intensity, visibility);
+}
+
+bool PointLight::encodeGpu(Gpu::Encoder &encoder) const
+{
+    return encoder.addLight(Gpu::POINT, color * intensity, Math::Vector3D(position.x, position.y, position.z));
 }

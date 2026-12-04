@@ -1,4 +1,5 @@
 #include "primitives/cone.hpp"
+#include "gpu/gpuscene.hpp"
 #include <cmath>
 #include <algorithm>
 using namespace RayTracer;
@@ -59,4 +60,10 @@ HitRecord Cone::hit(const Ray &ray) const
     record.color = color;
 
     return record;
+}
+
+bool Cone::encodeGpu(Gpu::Encoder &encoder) const
+{
+    return encoder.addObject(Gpu::CONE, color,
+        {apex.x, apex.y, apex.z, height, axis.x, axis.y, axis.z, baseRadius}, false, AABB());
 }

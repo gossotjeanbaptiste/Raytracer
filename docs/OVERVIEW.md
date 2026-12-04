@@ -15,6 +15,7 @@ Raytracer/
 ├── CMakeLists.txt           # Compilation (appelée par le Makefile)
 ├── include/                 # Fichiers d'en-tête
 │   ├── editor/              # Éditeur : document .cfg, vue GPU, application (App), gizmo...
+│   ├── gpu/                 # Raytracing sur la carte graphique : scène aplatie, contexte OpenGL, shader
 │   ├── lights/              # ILight, AmbientLight, DirectionalLight, PointLight, AmbientOcclusion, Phong
 │   ├── materials/           # Material, MaterialPrimitive, textures (damier, Perlin, image), Image (PPM)
 │   ├── network/             # Socket (POSIX), Cluster (maître / workers)
@@ -41,9 +42,10 @@ Raytracer/
 - **Composite** : un `Group` de primitives est lui-même une primitive (graphe de scène, meshes `.obj`, cages filaires, racine de la scène).
 - **Partitionnement de l'espace** : chaque `Group` range ses enfants bornés dans un BVH (boîtes englobantes). Sur la scène massive, le rendu passe de 11,6 s à 1,3 s. `RAYTRACER_NO_BVH=1 ./raytracer scene.cfg --output` le désactive pour comparer.
 - **Multithreading** : les pixels sont distribués via un compteur atomique, ce qui équilibre automatiquement la charge entre les threads.
+- **Carte graphique** ([gpu/](../include/gpu/)) : `RayTracer::render` essaie d'abord le GPU, puis rend sur le CPU si besoin. Chaque primitive, lumière et texture se décrit au GPU (`encodeGpu`), la scène devient des tableaux plats avec un seul BVH, et un compute shader OpenGL 4.3 refait le calcul du CPU en simple précision. Détails dans [CHOIX_TECHNIQUES.md](CHOIX_TECHNIQUES.md#30-raytracing-sur-la-carte-graphique).
 - **Mémoire** : les objets de la scène sont tenus par des `std::shared_ptr`.
 - **Animation** : la scène est relue à chaque instant (`RenderSettings::time`) ; les lignes `animate:` deviennent des transformations ou modifient les paramètres des primitives (`morph`, `flow`).
-- **Export vidéo** ([video.cpp](../src/video.cpp)) : chaque image est rendue puis envoyée à ffmpeg par un tube, sans fichier intermédiaire. Le raytracer et l'éditeur partagent ce code.
+- **Export vidéo** ([video.cpp](../src/video.cpp)) : chaque image est rendue puis envoyée à ffmpeg par un tube, sans fichier intermédiaire ; la scène de l'image suivante est lue pendant le rendu de l'image courante. Le raytracer et l'éditeur partagent ce code.
 
 ## Commandes Make
 
@@ -53,7 +55,7 @@ Le Makefile appelle CMake, sous Linux comme sous Windows (dossier de compilation
 |--------|------|
 | `make` | compiler `./raytracer` (éditeur et rendu sans fenêtre) |
 | `make cli` | compiler sans l'éditeur (aucune dépendance), pour un serveur ou un worker du cluster ; `./raytracer SCENE` écrit alors directement `output.ppm` |
-| `make tests` | compiler et lancer les tests : éditeur, réécriture à l'identique de toutes les scènes, rendus comparés octet par octet à `screenshots/` |
+| `make tests` | compiler et lancer les tests : éditeur, réécriture à l'identique de toutes les scènes, rendus CPU comparés octet par octet à `screenshots/`, rendus GPU comparés à l'arrondi près (sautés sans carte graphique) |
 | `make re` | tout recompiler |
 | `make clean` | supprimer les fichiers compilés |
 | `make fclean` | nettoyage complet (programme, dossier de compilation, dépendances téléchargées) |

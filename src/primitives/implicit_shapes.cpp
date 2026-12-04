@@ -1,4 +1,5 @@
 #include "primitives/tanglecube.hpp"
+#include "gpu/gpuscene.hpp"
 #include "primitives/mobius.hpp"
 #include "primitives/mandelbulb.hpp"
 #include "primitives/implicit.hpp"
@@ -198,4 +199,26 @@ bool Mandelbulb::boundingBox(AABB &box) const
     double r = boundRadius() * scale;
     box = AABB(center - Math::Vector3D(r, r, r), center + Math::Vector3D(r, r, r));
     return true;
+}
+
+bool Tanglecube::encodeGpu(Gpu::Encoder &encoder) const
+{
+    AABB box;
+    boundingBox(box);
+    return encoder.addObject(Gpu::TANGLECUBE, color, {center.x, center.y, center.z, scale}, true, box);
+}
+
+bool MobiusStrip::encodeGpu(Gpu::Encoder &encoder) const
+{
+    AABB box;
+    boundingBox(box);
+    return encoder.addObject(Gpu::MOBIUS, color, {center.x, center.y, center.z, radius, halfWidth}, true, box);
+}
+
+bool Mandelbulb::encodeGpu(Gpu::Encoder &encoder) const
+{
+    AABB box;
+    boundingBox(box);
+    return encoder.addObject(Gpu::MANDELBULB, color,
+        {center.x, center.y, center.z, scale, power, static_cast<double>(iterations), boundRadius()}, true, box);
 }

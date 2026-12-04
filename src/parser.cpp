@@ -321,34 +321,69 @@ bool SceneParser::parseCamera(const std::vector<double> &v, State &state)
 
 // antialiasing: N                          -> N x N regular supersampling
 // antialiasing: adaptive DEPTH THRESHOLD   -> adaptive supersampling
-bool SceneParser::parseAntialiasing(const std::vector<std::string> &tokens, State &state)
+bool SceneParser::parseAntialiasingArgs(const std::vector<std::string> &args, RenderSettings &settings,
+    std::string &error)
 {
     static const char *USAGE = "expected 'antialiasing: N' (1 to 16) or "
         "'antialiasing: adaptive DEPTH THRESHOLD' (DEPTH 1 to 6, THRESHOLD 1 to 255)";
+    bool adaptive = !args.empty() && args[0] == "adaptive";
+    std::vector<double> v;
+    for (std::size_t i = adaptive ? 1 : 0; i < args.size(); ++i) {
+        std::size_t used = 0;
+        double value = 0.0;
+        try {
+            value = std::stod(args[i], &used);
+        } catch (const std::exception &) {
+            used = 0;
+        }
+        if (used != args[i].size() || !std::isfinite(value)) {
+            error = "'" + args[i] + "' is not a valid number";
+            return false;
+        }
+        v.push_back(value);
+    }
+    if (adaptive) {
+        if (v.size() != 2 || v[0] < 1.0 || v[0] > 6.0 || v[0] != std::floor(v[0]) || v[1] < 1.0 || v[1] > 255.0) {
+            error = USAGE;
+            return false;
+        }
+        settings.adaptive = true;
+        settings.adaptiveDepth = static_cast<int>(v[0]);
+        settings.adaptiveThreshold = v[1];
+        return true;
+    }
+    if (v.size() != 1 || v[0] < 1.0 || v[0] > 16.0 || v[0] != std::floor(v[0])) {
+        error = USAGE;
+        return false;
+    }
+    settings.adaptive = false;
+    settings.samplesPerAxis = static_cast<int>(v[0]);
+    return true;
+}
+
+std::string SceneParser::antialiasingArgs(const RenderSettings &settings)
+{
+    std::ostringstream out;
+    if (settings.adaptive)
+        out << "adaptive " << settings.adaptiveDepth << " " << settings.adaptiveThreshold;
+    else
+        out << settings.samplesPerAxis;
+    return out.str();
+}
+
+bool SceneParser::parseAntialiasing(const std::vector<std::string> &tokens, State &state)
+{
     if (state.includeStack.size() > 1) {
         reportWarning(state.file, state.lineNum, "antialiasing of an included scene ignored");
         return true;
     }
-    bool adaptive = tokens.size() > 1 && tokens[1] == "adaptive";
-    std::vector<double> v;
-    if (!toNumbers(tokens, adaptive ? 2 : 1, v, state.file, state.lineNum))
-        return false;
-    if (adaptive) {
-        if (v.size() != 2 || v[0] < 1.0 || v[0] > 6.0 || v[0] != std::floor(v[0]) || v[1] < 1.0 || v[1] > 255.0) {
-            reportError(state.file, state.lineNum, USAGE);
-            return false;
-        }
-        state.settings.adaptive = true;
-        state.settings.adaptiveDepth = static_cast<int>(v[0]);
-        state.settings.adaptiveThreshold = v[1];
-        return true;
-    }
-    if (v.size() != 1 || v[0] < 1.0 || v[0] > 16.0 || v[0] != std::floor(v[0])) {
-        reportError(state.file, state.lineNum, USAGE);
+    if (state.settings.fixedAntialiasing)
+        return true; // given on the command line or by the editor
+    std::string error;
+    if (!parseAntialiasingArgs(std::vector<std::string>(tokens.begin() + 1, tokens.end()), state.settings, error)) {
+        reportError(state.file, state.lineNum, error);
         return false;
     }
-    state.settings.adaptive = false;
-    state.settings.samplesPerAxis = static_cast<int>(v[0]);
     return true;
 }
 

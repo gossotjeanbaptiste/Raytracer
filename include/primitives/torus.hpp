@@ -20,6 +20,7 @@ namespace RayTracer {
             ~Torus() override = default;
 
             HitRecord hit(const Ray &ray) const override;
+            bool encodeGpu(Gpu::Encoder &encoder) const override;
             bool boundingBox(AABB &box) const override;
     };
 }

@@ -22,6 +22,7 @@ namespace RayTracer {
 
             int getWidth() const { return width; }
             int getHeight() const { return height; }
+            const std::vector<Math::Vector3D> &getPixels() const { return pixels; }
 
             // Bilinear sample, u and v wrap around (tiling). v = 0 is the bottom of the image.
             Math::Vector3D sample(double u, double v) const;

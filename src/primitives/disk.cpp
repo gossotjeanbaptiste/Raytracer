@@ -1,4 +1,5 @@
 #include "primitives/disk.hpp"
+#include "gpu/gpuscene.hpp"
 #include <cmath>
 
 using namespace RayTracer;
@@ -53,4 +54,12 @@ bool Disk::boundingBox(AABB &box) const
     Math::Vector3D r(radius, radius, radius);
     box = AABB(center - r, center + r);
     return true;
+}
+
+bool Disk::encodeGpu(Gpu::Encoder &encoder) const
+{
+    AABB box;
+    boundingBox(box);
+    return encoder.addObject(Gpu::DISK, color,
+        {center.x, center.y, center.z, radius, normal.x, normal.y, normal.z}, true, box);
 }

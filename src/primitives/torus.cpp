@@ -1,4 +1,5 @@
 #include "primitives/torus.hpp"
+#include "gpu/gpuscene.hpp"
 #include "primitives/implicit.hpp"
 #include <cmath>
 #include <algorithm>
@@ -78,4 +79,11 @@ bool Torus::boundingBox(AABB &box) const
     Math::Vector3D r(outer, outer, minorRadius);
     box = AABB(center - r, center + r);
     return true;
+}
+
+bool Torus::encodeGpu(Gpu::Encoder &encoder) const
+{
+    AABB box;
+    boundingBox(box);
+    return encoder.addObject(Gpu::TORUS, color, {center.x, center.y, center.z, majorRadius, minorRadius}, true, box);
 }

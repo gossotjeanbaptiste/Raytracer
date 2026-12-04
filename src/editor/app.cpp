@@ -142,6 +142,9 @@ void App::loadSettings()
         } else if (line.rfind("gpu_mode=", 0) == 0) {
             std::string value = line.substr(9);
             gpuModeChoice = value == "economy" ? 1 : value == "quality" ? 2 : 0;
+        } else if (line.rfind("raytrace_device=", 0) == 0) {
+            std::string value = line.substr(16);
+            renderDevice = value == "cpu" ? 0 : value == "both" ? 2 : 1;
         }
     }
 }
@@ -154,6 +157,23 @@ void App::saveSettings() const
     std::ofstream out(settingsPath);
     out << "ui_scale=" << (scaleChoice == 0 ? std::string("auto") : formatNumber(SCALE_PRESETS[scaleChoice])) << "\n";
     out << "gpu_mode=" << gpuModeKey(gpuModeChoice) << "\n";
+    out << "raytrace_device=" << (renderDevice == 0 ? "cpu" : renderDevice == 2 ? "both" : "gpu") << "\n";
+}
+
+RayTracer::RenderSettings App::renderOptions() const
+{
+    RayTracer::RenderSettings options;
+    options.useGpu = renderDevice != 0;
+    options.hybrid = renderDevice == 2;
+    options.hybridThreads = renderThreads;
+    if (renderFixedAA) {
+        options.fixedAntialiasing = true;
+        options.adaptive = renderAAMode == 1;
+        options.samplesPerAxis = renderAASamples;
+        options.adaptiveDepth = renderAADepth;
+        options.adaptiveThreshold = renderAAThreshold;
+    }
+    return options;
 }
 
 // Auto = qualité on a dedicated GPU, économe otherwise; both can be forced.

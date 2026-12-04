@@ -1,4 +1,5 @@
 #include "materials/texture.hpp"
+#include "gpu/gpuscene.hpp"
 #include <cmath>
 
 using namespace RayTracer;
@@ -130,4 +131,31 @@ ImageTexture::ImageTexture(std::shared_ptr<Image> img)
 Math::Vector3D ImageTexture::colorAt(const Math::Point3D &, double u, double v) const
 {
     return image->sample(u, v);
+}
+
+// ---------------- GPU ----------------
+
+bool ChessboardTexture::encodeGpu(Gpu::TextureDesc &desc, Gpu::Encoder &) const
+{
+    desc.type = Gpu::CHESSBOARD;
+    desc.colorA = colorA;
+    desc.colorB = colorB;
+    desc.size = size;
+    return true;
+}
+
+bool PerlinTexture::encodeGpu(Gpu::TextureDesc &desc, Gpu::Encoder &) const
+{
+    desc.type = Gpu::PERLIN;
+    desc.colorA = colorA;
+    desc.colorB = colorB;
+    desc.size = scale;
+    return true;
+}
+
+bool ImageTexture::encodeGpu(Gpu::TextureDesc &desc, Gpu::Encoder &encoder) const
+{
+    desc.type = Gpu::IMAGE_TEXTURE;
+    desc.image = encoder.addImage(image);
+    return desc.image >= 0;
 }

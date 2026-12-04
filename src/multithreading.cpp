@@ -1,4 +1,5 @@
 #include "utility/multithreading.hpp"
+#include "gpu/gpurenderer.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -126,4 +127,23 @@ std::vector<Math::Vector3D> RayTracer::renderMultithreaded(const Scene &scene,
     const Camera &camera, const RenderSettings &settings)
 {
     return renderRows(scene, camera, settings, 0, settings.height, localThreadCount());
+}
+
+std::vector<Math::Vector3D> RayTracer::render(const Scene &scene, const Camera &camera,
+    const RenderSettings &settings, RenderReport *report)
+{
+    RenderReport local;
+    RenderReport &r = report ? *report : local;
+    r = RenderReport();
+    std::vector<Math::Vector3D> pixels;
+    // Without the BVH the point is to measure the CPU speed-up of the space partitioning
+    if (!settings.useGpu || !settings.useBVH)
+        r.gpuError = "disabled";
+    else if (Gpu::render(scene, camera, settings, pixels, r.gpuError)) {
+        r.gpu = true;
+        r.device = Gpu::deviceName() + (settings.hybrid ? " + CPU" : "");
+        return pixels;
+    }
+    r.device = "CPU (" + std::to_string(localThreadCount()) + " threads)";
+    return renderMultithreaded(scene, camera, settings);
 }

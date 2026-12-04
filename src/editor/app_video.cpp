@@ -46,14 +46,19 @@ void App::exportVideo()
     // The scene as it is now (unsaved changes included); relative paths stay those of its file
     std::string text = doc.serialize();
     std::string path = doc.path.empty() ? "untitled.cfg" : doc.path;
-    videoJob = std::async(std::launch::async, [this, text, path, file]() {
+    RayTracer::RenderSettings options = renderOptions(); // processors and antialiasing of the render tab
+    videoDevice.clear();
+    videoJob = std::async(std::launch::async, [this, text, path, file, options]() {
         std::string error;
+        RayTracer::RenderReport report;
         bool ok = RayTracer::Video::exportAnimation(text, path, file, [this](int done, int total) {
             videoDone = done;
             videoTotal = total;
             glfwPostEmptyEvent(); // wakes the event loop to show the progress
             return !videoCancel.load();
-        }, error);
+        }, error, options, &report);
+        // Read by pollVideoExport once the job is over
+        videoDevice = report.gpu ? "GPU : " + report.device : report.device;
         glfwPostEmptyEvent();
         return ok ? std::string() : error;
     });
@@ -67,7 +72,8 @@ void App::pollVideoExport()
         return;
     std::string error = videoJob.get();
     if (error.empty()) {
-        message = "Vidéo enregistrée : " + videoFile + " (" + std::to_string(videoTotal.load()) + " images)";
+        message = "Vidéo enregistrée : " + videoFile + " (" + std::to_string(videoTotal.load()) + " images, "
+            + videoDevice + ")";
         messageIsError = false;
     } else if (videoCancel) {
         message = "Export de la vidéo annulé.";
@@ -84,7 +90,8 @@ void App::videoExportControls()
         if (ImGui::Button("Exporter la vidéo..."))
             exportVideo();
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Toute l'animation en vidéo MP4 ou en GIF animé, rendue par le raytracer (ffmpeg)");
+            ImGui::SetTooltip("Toute l'animation en vidéo MP4 ou en GIF animé, rendue par le raytracer (ffmpeg),\n"
+                              "avec le calcul et l'antialiasing choisis dans l'onglet Rendu");
         return;
     }
     char label[64];

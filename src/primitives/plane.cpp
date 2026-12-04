@@ -1,4 +1,5 @@
 #include "primitives/plane.hpp"
+#include "gpu/gpuscene.hpp"
 #include <cmath>
 
 using namespace RayTracer;
@@ -44,3 +45,8 @@ HitRecord Plane::hit(const Ray &ray) const
     return record;
 }
 
+
+bool Plane::encodeGpu(Gpu::Encoder &encoder) const
+{
+    return encoder.addObject(Gpu::PLANE, color, {point.x, point.y, point.z, 0.0, normal.x, normal.y, normal.z}, false, AABB());
+}

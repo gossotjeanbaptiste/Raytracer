@@ -8,8 +8,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "utility/rendersettings.hpp"
 
-// CPU raytracing from the editor, progressive and interruptible.
+// Raytracing from the editor, progressive and interruptible: on the graphics card when possible
+// (RayTracer::Gpu), on `threads` CPU threads otherwise.
 // The job works on its own copy of the scene (parsed from a snapshot of the text), never on
 // the document being edited, and never touches OpenGL: the UI thread uploads the pixels.
 namespace Editor {
@@ -25,6 +27,9 @@ namespace Editor {
         double resolutionScale = 1.0;   // 0.25 .. 1 of the file resolution
         double time = 0.0;              // "animate:" lines are evaluated at this time (seconds)
         unsigned threads = 4;
+        // Settings the render starts from: useGpu, hybrid, hybridThreads, and an antialiasing that
+        // replaces the scene's (fixedAntialiasing); the scene file gives the rest
+        RayTracer::RenderSettings options;
     };
 
     struct RenderStatus {
@@ -37,6 +42,8 @@ namespace Editor {
         double seconds = 0.0;
         int width = 0;
         int height = 0;
+        std::string device;    // "GPU : name" or "CPU (N threads)", once the first pass started
+        std::string gpuError;  // why the graphics card was not used (empty when it was, or not asked)
     };
 
     class ProgressiveRenderer {

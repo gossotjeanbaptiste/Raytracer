@@ -15,6 +15,7 @@ namespace RayTracer {
         public:
             MobiusStrip(const Math::Point3D &c, double r, double w, const Math::Vector4D &col);
             HitRecord hit(const Ray &ray) const override;
+            bool encodeGpu(Gpu::Encoder &encoder) const override;
             bool boundingBox(AABB &box) const override;
     };
 }

@@ -133,6 +133,12 @@ struct App {
     bool renderPending = false;
     double lastEditTime = 0.0;
     int renderThreads = 4;
+    int renderDevice = 1;             // raytracing (render tab, video export): 0 CPU, 1 GPU, 2 both at once
+    bool renderFixedAA = false;       // the render tab's antialiasing replaces the scene's
+    int renderAAMode = 0;             // 0 N x N, 1 adaptive
+    int renderAASamples = 2;
+    int renderAADepth = 2;
+    int renderAAThreshold = 16;
     float renderScale = 0.5f;
     int renderCamera = 0;             // 0 file camera, 1 current view
     bool pauseWhenUnfocused = true;
@@ -159,6 +165,7 @@ struct App {
     std::atomic<int> videoTotal{0};
     std::atomic<bool> videoCancel{false};
     std::string videoFile;
+    std::string videoDevice;           // processor that rendered the video (written by the job)
     std::future<std::string> videoJob; // error message, empty on success
     bool scrubPreview = false;        // the time slider is being dragged
 
@@ -192,6 +199,8 @@ struct App {
 
     static const char *gpuModeKey(int choice);
 
+    // How the raytracer renders (render tab, video export): processor(s), antialiasing
+    RayTracer::RenderSettings renderOptions() const;
     void loadSettings();
 
     // Rewrites every setting (so changing one never erases the others).

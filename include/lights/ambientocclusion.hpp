@@ -20,5 +20,6 @@ namespace RayTracer {
             // 0 = fully occluded, 1 = fully open
             double calculateOcclusion(const HitRecord &hit, const Scene &scene) const;
             LightContribution illuminate(const HitRecord &hit, const Scene &scene, const Math::Vector3D &toViewer) const override;
+            bool encodeGpu(Gpu::Encoder &encoder) const override;
     };
 }

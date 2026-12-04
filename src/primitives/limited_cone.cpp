@@ -1,4 +1,5 @@
 #include "primitives/limited_cone.hpp"
+#include "gpu/gpuscene.hpp"
 #include <cmath>
 
 using namespace RayTracer;
@@ -102,4 +103,12 @@ bool LimitedCone::boundingBox(AABB &box) const
     box = AABB(apex, base - r);
     box.expand(base + r);
     return true;
+}
+
+bool LimitedCone::encodeGpu(Gpu::Encoder &encoder) const
+{
+    AABB box;
+    boundingBox(box);
+    return encoder.addObject(Gpu::LIMITED_CONE, color,
+        {apex.x, apex.y, apex.z, height, axis.x, axis.y, axis.z, baseRadius}, true, box);
 }

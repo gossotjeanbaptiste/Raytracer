@@ -42,6 +42,7 @@ Projet de deuxième année à Epitech (G-OOP-400), poursuivi bien au-delà du su
 - **De l'animation** : rotation, déplacement, oscillation, balancier, pulsation, déformation d'un paramètre (la puissance d'une fractale…) et glissement d'une cage filaire le long de sa courbe, en boucle parfaite.
 - **L'export vidéo** : toute une animation en **MP4** (pour un logiciel de montage) ou en **GIF animé**, directement depuis la ligne de commande ou l'éditeur, grâce à ffmpeg.
 - **Un éditeur complet** : vue 3D fidèle au raytracer (ombres et reflets en mode Qualité), gizmo de déplacement / rotation / échelle, inspecteur de chaque paramètre, annuler / rétablir, lecture de l'animation, rendu raytracé progressif dans la vue. Le fichier `.cfg` est réécrit à l'identique, commentaires compris.
+- **Sur la carte graphique** : le raytracing (image, vidéo, GIF, onglet Rendu de l'éditeur) tourne sur le GPU quand il y en a un (OpenGL 4.3), de 1,2 à 5,7 fois plus vite que sur le processeur selon la scène, pour la même image à l'arrondi près. Sans carte graphique compatible, le processeur prend le relais automatiquement ; avec `--hybrid`, les deux travaillent en même temps (scène epic : 10,6 s → 5,7 s).
 - **Rapide** : tous les cœurs du processeur, partitionnement de l'espace (BVH : 11,6 s → 1,3 s sur la scène massive), antialiasing adaptatif, et rendu réparti sur plusieurs machines (cluster).
 - **Sobre** : la vue de l'éditeur est dessinée par le GPU et ne redessine que lorsque quelque chose change ; au repos, il ne consomme quasiment rien, même sur un portable.
 
@@ -104,6 +105,8 @@ make
 
 Le programme `raytracer` (`raytracer.exe` sous Windows) apparaît à la racine. La première compilation a besoin d'internet : GLFW et Dear ImGui sont téléchargés automatiquement. Sans `make` : `cmake -S . -B build`, puis `cmake --build build --config Release`.
 
+Le rendu sur la carte graphique ne demande rien de plus que ses pilotes (OpenGL 4.3 : toute carte NVIDIA, AMD ou Intel depuis 2012 environ). Sous Linux, il passe par EGL (`libegl1`, installé avec les pilotes) et fonctionne aussi sur un serveur sans écran.
+
 ## Utilisation
 
 ### L'éditeur
@@ -131,9 +134,14 @@ Glisser pour tourner autour de la scène, molette pour zoomer, clic pour sélect
 | `--time SECONDES` | instant de l'animation à rendre (avec `--output`) ou à afficher (éditeur) |
 | `--video FICHIER` | rend toute l'animation en `.mp4` (H.264) ou en `.gif`, avec ffmpeg |
 | `--animate [DOSSIER]` | rend toutes les images de l'animation en PPM (`frames/` par défaut) |
+| `--cpu` | rend sur le processeur seulement (par défaut, la carte graphique est utilisée quand il y en a une) |
+| `--hybrid` | rend sur la carte graphique et le processeur en même temps (ils se partagent l'image) |
+| `--antialiasing N` | remplace l'antialiasing de la scène (`N` de 1 à 16, ou `adaptive PROFONDEUR SEUIL`), par exemple pour un export vidéo plus rapide |
 | `--worker PORT` | aide au rendu d'une autre machine (cluster, hors Windows) |
 | `--new` | ouvre l'éditeur sur une scène vide |
 | `-h`, `--help` | affiche l'aide |
+
+Chaque rendu indique où il a été calculé (`GPU: NVIDIA GeForce RTX 4060` ou `CPU (15 threads)`) et, le cas échéant, pourquoi la carte graphique n'a pas été utilisée. `RAYTRACER_GPU=0` dans l'environnement désactive la carte graphique comme `--cpu`.
 
 La durée et le nombre d'images par seconde d'une animation viennent de la ligne `animation: DURÉE FPS` de la scène. En cas d'erreur dans une scène, le fichier et le numéro de ligne sont affichés, et le programme quitte avec le code `84`.
 

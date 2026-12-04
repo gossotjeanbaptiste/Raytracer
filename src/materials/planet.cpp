@@ -1,4 +1,5 @@
 #include "materials/planet.hpp"
+#include "gpu/gpuscene.hpp"
 #include "materials/material.hpp"
 #include "materials/texture.hpp"
 #include <algorithm>
@@ -234,6 +235,16 @@ namespace {
                 Math::Vector3D half(last * radius, 1e-3, last * radius);
                 box = AABB(center - half, center + half);
                 return true;
+            }
+
+            bool encodeGpu(Gpu::Encoder &encoder) const override
+            {
+                AABB box;
+                boundingBox(box);
+                int offset = encoder.addProfile(profile);
+                return encoder.addObject(Gpu::RINGS, Math::Vector4D(0, 0, 0, 1),
+                    {center.x, center.y, center.z, radius, first, last, static_cast<double>(offset),
+                        static_cast<double>(SAMPLES)}, true, box, true);
             }
 
         private:

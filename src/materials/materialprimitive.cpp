@@ -1,4 +1,5 @@
 #include "materials/material.hpp"
+#include "gpu/gpuscene.hpp"
 #include <cmath>
 
 using namespace RayTracer;
@@ -113,4 +114,13 @@ HitRecord MaterialPrimitive::hit(const Ray &ray) const
     if (material->normalMap)
         applyNormalMap(record, u, v);
     return record;
+}
+
+bool MaterialPrimitive::encodeGpu(Gpu::Encoder &encoder) const
+{
+    if (!encoder.pushMaterial(*material, pivot))
+        return false;
+    bool ok = primitive->encodeGpu(encoder);
+    encoder.popMaterial();
+    return ok;
 }

@@ -1,4 +1,5 @@
 #include "primitives/group.hpp"
+#include "gpu/gpuscene.hpp"
 #include <algorithm>
 #include <numeric>
 
@@ -123,5 +124,16 @@ bool Group::boundingBox(AABB &box) const
     if (!unbounded.empty() || bounded.empty())
         return false;
     box = nodes.empty() ? AABB() : nodes[0].box;
+    return true;
+}
+
+bool Group::encodeGpu(Gpu::Encoder &encoder) const
+{
+    for (const auto &prim : unbounded)
+        if (!prim->encodeGpu(encoder))
+            return false;
+    for (const auto &prim : bounded)
+        if (!prim->encodeGpu(encoder))
+            return false;
     return true;
 }

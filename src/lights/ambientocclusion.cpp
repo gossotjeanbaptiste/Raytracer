@@ -1,4 +1,5 @@
 #include "lights/ambientocclusion.hpp"
+#include "gpu/gpuscene.hpp"
 #include "utility/scene.hpp"
 #include <random>
 
@@ -44,4 +45,9 @@ LightContribution AmbientOcclusion::illuminate(const HitRecord &hit, const Scene
     const Math::Vector3D &) const
 {
     return LightContribution(color * (intensity * calculateOcclusion(hit, scene)), Math::Vector3D(0, 0, 0));
+}
+
+bool AmbientOcclusion::encodeGpu(Gpu::Encoder &encoder) const
+{
+    return encoder.addLight(Gpu::OCCLUSION, color * intensity, Math::Vector3D(0, 0, 0), samples, maxDistance);
 }
