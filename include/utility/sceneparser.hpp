@@ -9,20 +9,27 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <iostream>
 #include <vector>
 
 namespace RayTracer {
     // Reads a .cfg scene file: one command per line, '#' starts a comment.
     // Primitives and lights are built through the Factory (see factory.hpp).
-    // Every error is reported on stderr as "file:line: message"; loadScene then returns false.
+    // Every error is reported on `log` (stderr by default) as "file:line: message"; loadScene then returns false.
     class SceneParser {
         public:
             static bool loadScene(const std::string &filename, Scene &scene,
                 Camera &camera, RenderSettings &settings);
             // Same, from text already in memory (used by cluster workers).
             // `filename` is only used for error messages and to resolve relative paths.
+            // `log` receives the errors and warnings of this call only (safe with several threads).
             static bool loadSceneFromString(const std::string &text, const std::string &filename,
-                Scene &scene, Camera &camera, RenderSettings &settings);
+                Scene &scene, Camera &camera, RenderSettings &settings, std::ostream &log = std::cerr);
+
+            // Shared with the editor, so that both read the same included files
+            static constexpr std::size_t MAX_INCLUDE_DEPTH = 16;
+            // Paths in a scene file are relative to that scene file.
+            static std::string resolvePath(const std::string &currentFile, const std::string &path);
 
         private:
             // One level of the scene graph: the root, a "group:" or an "include:".

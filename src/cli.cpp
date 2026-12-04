@@ -45,11 +45,6 @@ bool isCliRequest(int argc, char **argv)
     return false;
 }
 
-static unsigned char toByte(double value)
-{
-    return static_cast<unsigned char>(std::clamp(std::lround(value), 0L, 255L));
-}
-
 static bool writePPM(const std::string &filename, const std::vector<Math::Vector3D> &pixels,
     int width, int height)
 {
@@ -59,13 +54,7 @@ static bool writePPM(const std::string &filename, const std::vector<Math::Vector
         return false;
     }
     file << "P6\n" << width << " " << height << "\n255\n";
-    std::vector<unsigned char> bytes;
-    bytes.reserve(pixels.size() * 3);
-    for (const Math::Vector3D &color : pixels) {
-        bytes.push_back(toByte(color.x));
-        bytes.push_back(toByte(color.y));
-        bytes.push_back(toByte(color.z));
-    }
+    std::vector<unsigned char> bytes = RayTracer::toRGB(pixels);
     file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     if (!file) {
         std::cerr << "Error: failed to write '" << filename << "'\n";

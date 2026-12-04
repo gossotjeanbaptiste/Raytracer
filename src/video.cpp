@@ -75,13 +75,7 @@ namespace {
         settings.ignoreCluster = true; // workers would read the scene at time 0
         if (!SceneParser::loadSceneFromString(text, path, scene, camera, settings))
             return false;
-        std::vector<Math::Vector3D> pixels = renderMultithreaded(scene, camera, settings);
-        rgb.resize(pixels.size() * 3);
-        for (std::size_t i = 0; i < pixels.size(); ++i) {
-            const double c[3] = {pixels[i].x, pixels[i].y, pixels[i].z};
-            for (int k = 0; k < 3; ++k)
-                rgb[i * 3 + std::size_t(k)] = static_cast<unsigned char>(std::clamp(std::lround(c[k]), 0L, 255L));
-        }
+        rgb = toRGB(renderMultithreaded(scene, camera, settings));
         return true;
     }
 }
@@ -89,10 +83,16 @@ namespace {
 bool Video::supportedFile(const std::string &file, std::string &error)
 {
     std::string ext = lowerExtension(file);
-    if (ext == ".mp4" || ext == ".gif")
-        return true;
-    error = "unsupported video format '" + ext + "' for '" + file + "' (use .mp4 or .gif)";
-    return false;
+    if (ext != ".mp4" && ext != ".gif") {
+        error = "unsupported video format '" + ext + "' for '" + file + "' (use .mp4 or .gif)";
+        return false;
+    }
+    // The name goes into a shell command: these characters would be interpreted by the shell
+    if (file.find_first_of("\"$`%") != std::string::npos) {
+        error = "the video file name '" + file + "' must not contain \", $, ` or %";
+        return false;
+    }
+    return true;
 }
 
 bool Video::ffmpegAvailable(std::string &error)

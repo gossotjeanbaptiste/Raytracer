@@ -6,7 +6,7 @@
 using namespace Editor;
 
 namespace {
-    const double PI = 3.14159265358979323846;
+    const double PI = M_PI;
 
     double dot3(const double a[3], const double b[3])
     {

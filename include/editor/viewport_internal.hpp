@@ -6,7 +6,7 @@
 #include <string>
 
 namespace Editor::ViewportDetail {
-    const double PI = 3.14159265358979323846;
+    const double PI = M_PI;
     const int ENV_TILE = 256;        // environment maps: 6 faces in a 3 x 2 atlas per object
     const double FACE_NEAR = 0.05;   // near plane of point-light faces and environment faces
     const double ENV_FAR = 2000.0;

@@ -41,7 +41,7 @@ const float BASE_FONT_SIZE = 17.0f;
 // Interface scale presets (like a game's "GUI scale"); 0 = automatic
 const float SCALE_PRESETS[] = {0.0f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f};
 const int SCALE_PRESET_COUNT = 8;
-const double PI = 3.14159265358979323846;
+const double PI = M_PI;
 
 double now();
 

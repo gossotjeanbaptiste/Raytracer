@@ -2,6 +2,7 @@
 #include "editor/viewport_internal.hpp"
 #include "materials/image.hpp"
 #include "materials/texture.hpp"
+#include "utility/multithreading.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -165,9 +166,9 @@ GLuint Viewport::texture(const std::string &path)
             for (int x = 0; x < w; ++x) {
                 Math::Vector3D c = img->sample((x + 0.5) / w, 1.0 - (y + 0.5) / h);
                 unsigned char *p = &rgb[(static_cast<std::size_t>(y) * w + x) * 3];
-                p[0] = static_cast<unsigned char>(std::clamp(std::lround(c.x), 0L, 255L));
-                p[1] = static_cast<unsigned char>(std::clamp(std::lround(c.y), 0L, 255L));
-                p[2] = static_cast<unsigned char>(std::clamp(std::lround(c.z), 0L, 255L));
+                p[0] = RayTracer::toByte(c.x);
+                p[1] = RayTracer::toByte(c.y);
+                p[2] = RayTracer::toByte(c.z);
             }
         glGenTextures(1, &tex);
         glBindTexture(GL_TEXTURE_2D, tex);

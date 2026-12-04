@@ -3,6 +3,8 @@
 #include "scene.hpp"
 #include "camera.hpp"
 #include "rendersettings.hpp"
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace RayTracer {
@@ -18,6 +20,15 @@ namespace RayTracer {
     // `threadCount` threads sharing an atomic pixel counter. Pixels are row by row.
     std::vector<Math::Vector3D> renderRows(const Scene &scene, const Camera &camera,
         const RenderSettings &settings, int firstRow, int rowCount, unsigned int threadCount);
+
+    // Colour channel (0..255) to a byte: the one conversion of every output (PPM, video, cluster, editor),
+    // so that they all produce the same bytes.
+    inline unsigned char toByte(double value)
+    {
+        return static_cast<unsigned char>(std::clamp(std::lround(value), 0L, 255L));
+    }
+    // Pixels to RGB bytes, in the same order
+    std::vector<unsigned char> toRGB(const std::vector<Math::Vector3D> &pixels);
 
     // Whole image, top row first (PPM order).
     std::vector<Math::Vector3D> renderMultithreaded(const Scene &scene, const Camera &camera,

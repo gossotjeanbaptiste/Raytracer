@@ -607,7 +607,7 @@ bool Editor::getRotationScale(const Document &doc, const NodePath &path, Matrix4
 
 Vector3D Editor::eulerFromRotation(const Matrix4 &r)
 {
-    const double toDeg = 180.0 / 3.14159265358979323846;
+    const double toDeg = 180.0 / M_PI;
     double sy = std::clamp(-r.m[2][0], -1.0, 1.0);
     double rx, ry, rz;
     if (std::abs(sy) < 0.9999999) {

@@ -31,12 +31,6 @@ struct ProgressiveRenderer::Job {
     std::uint64_t version = 0;
 };
 
-static unsigned char toByte(double value)
-{
-    // Same conversion as the command-line raytracer
-    return static_cast<unsigned char>(std::clamp(std::lround(value), 0L, 255L));
-}
-
 static std::int64_t nowMs()
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -82,15 +76,13 @@ bool ProgressiveRenderer::start(const RenderRequest &request, std::string &error
     next->settings.requireCamera = !request.useViewCamera;
 
     std::stringstream captured;
-    std::streambuf *previous = std::cerr.rdbuf(captured.rdbuf());
     bool ok = false;
     try {
         ok = RayTracer::SceneParser::loadSceneFromString(request.sceneText, request.scenePath, next->scene,
-            next->camera, next->settings);
+            next->camera, next->settings, captured);
     } catch (const std::exception &e) {
         captured << "Error: " << e.what() << "\n";
     }
-    std::cerr.rdbuf(previous);
     if (!ok) {
         error = captured.str();
         return false;
@@ -102,7 +94,7 @@ bool ProgressiveRenderer::start(const RenderRequest &request, std::string &error
     if (request.useViewCamera) {
         // Same screen construction as RayTracer::Camera, from the editor's view basis.
         double aspect = static_cast<double>(next->settings.width) / next->settings.height;
-        double vh = 2.0 * std::tan(request.fov * 3.14159265358979323846 / 360.0);
+        double vh = 2.0 * std::tan(request.fov * M_PI / 360.0);
         double vw = vh * aspect;
         Math::Vector3D r(request.right[0], request.right[1], request.right[2]);
         Math::Vector3D u(request.up[0], request.up[1], request.up[2]);
@@ -162,9 +154,9 @@ bool ProgressiveRenderer::start(const RenderRequest &request, std::string &error
                         break;
                     for (int c = 0; c < s.width; ++c) {
                         Math::Vector3D color = RayTracer::renderPixel(j.scene, j.camera, s, c, r);
-                        row[c * 3] = toByte(color.x);
-                        row[c * 3 + 1] = toByte(color.y);
-                        row[c * 3 + 2] = toByte(color.z);
+                        row[c * 3] = RayTracer::toByte(color.x);
+                        row[c * 3 + 1] = RayTracer::toByte(color.y);
+                        row[c * 3 + 2] = RayTracer::toByte(color.z);
                     }
                     {
                         // Each preview pixel covers an f x f block of the final image

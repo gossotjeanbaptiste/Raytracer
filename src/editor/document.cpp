@@ -11,8 +11,6 @@
 using namespace Editor;
 
 namespace {
-    const int MAX_INCLUDE_DEPTH = 16;
-
     bool isSetting(const std::string &cmd)
     {
         return cmd == "camera" || cmd == "antialiasing" || cmd == "background" || cmd == "cluster"
@@ -26,14 +24,6 @@ namespace {
             return "";
         std::size_t e = s.find_last_not_of(" \t\r");
         return s.substr(b, e - b + 1);
-    }
-
-    std::string resolvePath(const std::string &currentFile, const std::string &path)
-    {
-        std::filesystem::path p(path);
-        if (p.is_absolute())
-            return path;
-        return (std::filesystem::path(currentFile).parent_path() / p).lexically_normal().string();
     }
 
     std::string readFile(const std::string &path, bool &ok)
@@ -168,13 +158,13 @@ namespace {
             {
                 if (node.head.args.size() != 1)
                     return;
-                std::string path = resolvePath(file, node.head.args[0]);
+                std::string path = RayTracer::SceneParser::resolvePath(file, node.head.args[0]);
                 std::error_code ec;
                 std::string canonical = std::filesystem::weakly_canonical(path, ec).string();
                 if (ec)
                     canonical = path;
                 if (std::find(includeStack.begin(), includeStack.end(), canonical) != includeStack.end()
-                    || static_cast<int>(includeStack.size()) >= MAX_INCLUDE_DEPTH) {
+                    || includeStack.size() >= RayTracer::SceneParser::MAX_INCLUDE_DEPTH) {
                     node.includeError = "recursive include";
                     return;
                 }
@@ -286,9 +276,7 @@ bool Editor::lineNumbers(const Line &line, std::vector<double> &values, std::siz
 
 bool Editor::validateSceneText(const std::string &text, const std::string &path, std::string &error)
 {
-    // The engine reports problems on std::cerr: capture them for the UI.
-    std::stringstream captured;
-    std::streambuf *previous = std::cerr.rdbuf(captured.rdbuf());
+    std::stringstream captured; // the engine's messages, for the UI
     RayTracer::Scene scene;
     RayTracer::Camera camera;
     RayTracer::RenderSettings settings;
@@ -296,11 +284,10 @@ bool Editor::validateSceneText(const std::string &text, const std::string &path,
     settings.requireCamera = false;
     bool ok = false;
     try {
-        ok = RayTracer::SceneParser::loadSceneFromString(text, path, scene, camera, settings);
+        ok = RayTracer::SceneParser::loadSceneFromString(text, path, scene, camera, settings, captured);
     } catch (const std::exception &e) {
         captured << "Error: " << e.what() << "\n";
     }
-    std::cerr.rdbuf(previous);
     error = captured.str();
     return ok;
 }
@@ -368,13 +355,29 @@ bool Document::save(const std::string &target, std::string &error) const
     std::string text = serialize();
     if (!validateSceneText(text, target, error))
         return false;
-    std::ofstream out(target, std::ios::binary);
-    if (!out.is_open()) {
-        error = "cannot write '" + target + "'";
+    // Written next to it first: a failed write never leaves a half scene in place of the old one
+    std::filesystem::path file(target); // same encoding as the reading side (Document::load)
+    std::filesystem::path temp = file;
+    temp += ".tmp";
+    {
+        std::ofstream out(temp, std::ios::binary);
+        if (!(out << text) || !out.flush()) {
+            out.close();
+            std::error_code ignored;
+            std::filesystem::remove(temp, ignored);
+            error = "cannot write '" + target + "'";
+            return false;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(temp, file, ec);
+    if (ec) {
+        std::error_code ignored;
+        std::filesystem::remove(temp, ignored);
+        error = "cannot replace '" + target + "': " + ec.message();
         return false;
     }
-    out << text;
-    return static_cast<bool>(out);
+    return true;
 }
 
 static const Line *findCamera(const std::vector<Node> &nodes)
