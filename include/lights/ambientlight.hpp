@@ -10,5 +10,6 @@ namespace RayTracer {
         public:
             AmbientLight(double intens, const Math::Vector3D &col);
             LightContribution illuminate(const HitRecord &hit, const Scene &scene, const Math::Vector3D &toViewer) const override;
+            bool encodeGpu(Gpu::Encoder &encoder) const override;
     };
 }

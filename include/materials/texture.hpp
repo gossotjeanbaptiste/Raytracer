@@ -5,6 +5,8 @@
 #include <memory>
 
 namespace RayTracer {
+    namespace Gpu { class Encoder; struct TextureDesc; }
+
     // How an image is wrapped around an object (texture and normal maps).
     enum class UVMapping { Planar, Spherical, Cylindrical };
 
@@ -15,6 +17,8 @@ namespace RayTracer {
             virtual ~ITexture() = default;
             virtual Math::Vector3D colorAt(const Math::Point3D &local, double u, double v) const = 0;
             virtual bool needsUV() const { return false; }
+            // Describes the texture to the GPU raytracer (false: not supported, CPU rendering)
+            virtual bool encodeGpu(Gpu::TextureDesc &, Gpu::Encoder &) const { return false; }
     };
 
     // Procedural 3D chessboard: alternates two colours in cubes of side `size`.
@@ -26,6 +30,7 @@ namespace RayTracer {
         public:
             ChessboardTexture(const Math::Vector3D &a, const Math::Vector3D &b, double cellSize);
             Math::Vector3D colorAt(const Math::Point3D &local, double u, double v) const override;
+            bool encodeGpu(Gpu::TextureDesc &desc, Gpu::Encoder &encoder) const override;
     };
 
     // Procedural Perlin noise (turbulence) blending two colours.
@@ -37,6 +42,7 @@ namespace RayTracer {
         public:
             PerlinTexture(const Math::Vector3D &a, const Math::Vector3D &b, double noiseScale);
             Math::Vector3D colorAt(const Math::Point3D &local, double u, double v) const override;
+            bool encodeGpu(Gpu::TextureDesc &desc, Gpu::Encoder &encoder) const override;
 
             // Classic improved Perlin noise in [-1, 1]
             static double noise(double x, double y, double z);
@@ -53,6 +59,7 @@ namespace RayTracer {
         public:
             explicit ImageTexture(std::shared_ptr<Image> img);
             Math::Vector3D colorAt(const Math::Point3D &local, double u, double v) const override;
+            bool encodeGpu(Gpu::TextureDesc &desc, Gpu::Encoder &encoder) const override;
             bool needsUV() const override { return true; }
     };
 }

@@ -1,4 +1,5 @@
 #include "primitives/limited_cylinder.hpp"
+#include "gpu/gpuscene.hpp"
 #include <cmath>
 
 using namespace RayTracer;
@@ -101,4 +102,12 @@ bool LimitedCylinder::boundingBox(AABB &box) const
     box = AABB(center - r, center + r);
     box.expand(AABB(top - r, top + r));
     return true;
+}
+
+bool LimitedCylinder::encodeGpu(Gpu::Encoder &encoder) const
+{
+    AABB box;
+    boundingBox(box);
+    return encoder.addObject(Gpu::LIMITED_CYLINDER, color,
+        {center.x, center.y, center.z, radius, axis.x, axis.y, axis.z, height}, true, box);
 }

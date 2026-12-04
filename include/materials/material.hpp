@@ -62,5 +62,6 @@ namespace RayTracer {
 
             HitRecord hit(const Ray &ray) const override;
             bool boundingBox(AABB &box) const override { return primitive->boundingBox(box); }
+            bool encodeGpu(Gpu::Encoder &encoder) const override;
     };
 }

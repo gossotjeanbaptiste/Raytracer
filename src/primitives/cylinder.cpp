@@ -1,4 +1,5 @@
 #include "primitives/cylinder.hpp"
+#include "gpu/gpuscene.hpp"
 #include <cmath>
 
 using namespace RayTracer;
@@ -55,4 +56,9 @@ HitRecord Cylinder::hit(const Ray &ray) const
     record.color = color;
 
     return record;
+}
+
+bool Cylinder::encodeGpu(Gpu::Encoder &encoder) const
+{
+    return encoder.addObject(Gpu::CYLINDER, color, {center.x, center.y, center.z, radius, axis.x, axis.y, axis.z}, false, AABB());
 }

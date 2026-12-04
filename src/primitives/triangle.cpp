@@ -1,4 +1,5 @@
 #include "primitives/triangle.hpp"
+#include "gpu/gpuscene.hpp"
 #include <cmath>
 
 using namespace RayTracer;
@@ -81,4 +82,9 @@ bool Triangle::boundingBox(AABB &box) const
     box = AABB(p0, p1);
     box.expand(p2);
     return true;
+}
+
+bool Triangle::encodeGpu(Gpu::Encoder &encoder) const
+{
+    return encoder.addTriangle(p0, p1, p2, normal, color);
 }

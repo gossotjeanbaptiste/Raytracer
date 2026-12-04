@@ -1,4 +1,5 @@
 #include "primitives/sphere.hpp"
+#include "gpu/gpuscene.hpp"
 #include <cmath>
 
 using namespace RayTracer;
@@ -60,4 +61,11 @@ bool Sphere::boundingBox(AABB &box) const
     Math::Vector3D r(radius, radius, radius);
     box = AABB(center - r, center + r);
     return true;
+}
+
+bool Sphere::encodeGpu(Gpu::Encoder &encoder) const
+{
+    AABB box;
+    boundingBox(box);
+    return encoder.addObject(Gpu::SPHERE, color, {center.x, center.y, center.z, radius}, true, box);
 }

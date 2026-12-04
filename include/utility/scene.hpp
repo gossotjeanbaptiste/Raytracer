@@ -30,6 +30,8 @@ namespace RayTracer {
             const Math::Vector3D &getBackgroundColor() const { return backgroundColor; }
             std::size_t primitiveCount() const { return primitives.size(); }
             std::size_t lightCount() const { return lights.size(); }
+            const std::vector<std::shared_ptr<IPrimitive>> &getPrimitives() const { return primitives; }
+            const std::vector<std::shared_ptr<ILight>> &getLights() const { return lights; }
 
             // Must be called once all primitives are added (the parser does it).
             // `useBVH = false` keeps a plain list, only useful to measure the speed-up.

@@ -57,6 +57,7 @@ namespace RayTracer {
             TransformedPrimitive(std::shared_ptr<IPrimitive> prim, const Transform &t);
 
             HitRecord hit(const Ray &ray) const override;
+            bool encodeGpu(Gpu::Encoder &encoder) const override;
             bool boundingBox(AABB &box) const override;
     };
 }

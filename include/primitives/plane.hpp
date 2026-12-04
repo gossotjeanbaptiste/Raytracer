@@ -18,5 +18,6 @@ namespace RayTracer {
             Plane(const Math::Point3D &p, const Math::Vector3D &n, const Math::Vector4D &col);
 
             HitRecord hit(const Ray &ray) const override;
+            bool encodeGpu(Gpu::Encoder &encoder) const override;
     };
 }

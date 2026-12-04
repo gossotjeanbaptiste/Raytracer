@@ -1,4 +1,5 @@
 #include "lights/directionallight.hpp"
+#include "gpu/gpuscene.hpp"
 #include "utility/scene.hpp"
 #include <limits>
 
@@ -19,4 +20,9 @@ LightContribution DirectionalLight::illuminate(const HitRecord &hit, const Scene
     Ray shadowRay(hit.point + hit.normal * Scene::SHADOW_EPSILON, toLight);
     double visibility = scene.transmittance(shadowRay, std::numeric_limits<double>::infinity());
     return phongShading(hit, toLight, toViewer, color * intensity, visibility);
+}
+
+bool DirectionalLight::encodeGpu(Gpu::Encoder &encoder) const
+{
+    return encoder.addLight(Gpu::DIRECTIONAL, color * intensity, direction);
 }

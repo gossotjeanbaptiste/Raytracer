@@ -20,6 +20,7 @@ namespace RayTracer {
             // Radius (in units of `scale`) of a sphere that contains the whole fractal.
             double boundRadius() const;
             HitRecord hit(const Ray &ray) const override;
+            bool encodeGpu(Gpu::Encoder &encoder) const override;
             bool boundingBox(AABB &box) const override;
     };
 }

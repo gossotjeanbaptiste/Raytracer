@@ -21,6 +21,7 @@ namespace RayTracer {
                      const Math::Vector3D &ax, const Math::Vector4D &col);
 
             HitRecord hit(const Ray &ray) const override;
+            bool encodeGpu(Gpu::Encoder &encoder) const override;
             bool boundingBox(AABB &box) const override;
     };
 }

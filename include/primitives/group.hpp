@@ -35,6 +35,7 @@ namespace RayTracer {
             explicit Group(std::vector<std::shared_ptr<IPrimitive>> children, bool bvh = true);
 
             HitRecord hit(const Ray &ray) const override;
+            bool encodeGpu(Gpu::Encoder &encoder) const override;
             bool boundingBox(AABB &box) const override;
             std::size_t size() const { return unbounded.size() + bounded.size(); }
     };

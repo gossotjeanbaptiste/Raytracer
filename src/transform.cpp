@@ -1,4 +1,5 @@
 #include "primitives/transform.hpp"
+#include "gpu/gpuscene.hpp"
 #include <cmath>
 
 using namespace RayTracer;
@@ -171,4 +172,12 @@ bool TransformedPrimitive::boundingBox(AABB &box) const
         box.expand(toWorld.transformPoint(corner));
     }
     return true;
+}
+
+bool TransformedPrimitive::encodeGpu(Gpu::Encoder &encoder) const
+{
+    encoder.pushTransform(toWorld);
+    bool ok = primitive->encodeGpu(encoder);
+    encoder.popTransform();
+    return ok;
 }

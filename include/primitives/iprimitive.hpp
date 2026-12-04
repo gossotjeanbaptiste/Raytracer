@@ -7,6 +7,7 @@
 
 namespace RayTracer {
     struct Material;
+    namespace Gpu { class Encoder; }
 
     struct HitRecord {
         // Ray parameter of the hit: point = ray.origin + ray.direction * t
@@ -91,5 +92,8 @@ namespace RayTracer {
             // Fills `box` and returns true if the primitive is bounded
             // (planes, infinite cylinders and cones are not).
             virtual bool boundingBox(AABB &) const { return false; }
+            // Describes the primitive to the GPU raytracer (gpu/gpuscene.hpp). False: not supported,
+            // the scene is rendered by the CPU.
+            virtual bool encodeGpu(Gpu::Encoder &) const { return false; }
     };
 }
