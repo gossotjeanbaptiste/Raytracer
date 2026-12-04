@@ -2,6 +2,7 @@
 #include "utility/factory.hpp"
 #include "utility/objloader.hpp"
 #include "primitives/group.hpp"
+#include "primitives/asteroids.hpp"
 #include "primitives/wireframe.hpp"
 #include <algorithm>
 #include <cmath>
@@ -181,7 +182,7 @@ bool SceneParser::parseMaterial(const std::vector<std::string> &tokens, State &s
         "'material: phong KS SHININESS', 'material: chessboard r g b r g b SIZE', "
         "'material: perlin r g b r g b SCALE', 'material: texture FILE.ppm planar|spherical|cylindrical SCALE', "
         "'material: normalmap FILE.ppm planar|spherical|cylindrical SCALE STRENGTH', 'material: emissive', "
-        "'material: wireframe RADIUS [RING_STEP]' or 'material: wave r g b COUNT SHARPNESS' (the last two: obj, torus and mobius)";
+        "'material: wireframe RADIUS [RING_STEP]' or 'material: wave r g b COUNT SHARPNESS' (the last two: obj, torus and mobius), 'material: asteroids COUNT SIZE [SEED]' (torus)";
     if (tokens.size() < 2) {
         reportError(state.file, state.lineNum, USAGE);
         return false;
@@ -243,6 +244,12 @@ bool SceneParser::parseMaterial(const std::vector<std::string> &tokens, State &s
         m.waveColor = Math::Vector3D(v[0], v[1], v[2]);
         m.waves = static_cast<int>(v[3]);
         m.waveSharpness = v[4];
+    } else if (type == "asteroids" && (v.size() == 2 || v.size() == 3) && v[0] >= 1.0 && v[0] <= 5000.0
+        && v[0] == std::floor(v[0]) && v[1] > 0.0
+        && (v.size() == 2 || (v[2] >= 0.0 && v[2] <= 2147483647.0 && v[2] == std::floor(v[2])))) {
+        m.asteroids = static_cast<int>(v[0]);
+        m.asteroidSize = v[1];
+        m.asteroidSeed = v.size() == 3 ? static_cast<unsigned>(v[2]) : 1u;
     } else if (type == "phong" && v.size() == 2 && v[0] >= 0.0 && v[0] <= 10.0 && v[1] >= 1.0 && v[1] <= 10000.0) {
         m.specular = v[0];
         m.shininess = v[1];
@@ -352,6 +359,8 @@ static void warnObjOnlyMaterial(const std::shared_ptr<Material> &material, const
     if (material && (material->wireRadius > 0.0 || material->waves > 0))
         reportWarning(file, line, "'material: wireframe' / 'material: wave' only apply to an obj, a torus or a mobius, "
             "ignored on " + what);
+    if (material && material->asteroids > 0)
+        reportWarning(file, line, "'material: asteroids' only applies to a torus, ignored on " + what);
 }
 
 // Colour (and alpha) of a primitive line: the values named "r g b [alpha]" in its usage
@@ -554,6 +563,8 @@ bool SceneParser::parseObj(const std::vector<std::string> &tokens, State &state)
     const Material *material = state.pendingMaterial.get();
     bool wireframe = material != nullptr && material->wireRadius > 0.0;
     bool waves = material != nullptr && material->waves > 0;
+    if (material != nullptr && material->asteroids > 0)
+        reportWarning(state.file, state.lineNum, "'material: asteroids' only applies to a torus, ignored on an obj");
     try {
         std::string path = resolvePath(state.file, tokens[1]);
         std::shared_ptr<IPrimitive> mesh;
@@ -679,6 +690,9 @@ bool SceneParser::parseLine(const std::string &rawLine, State &state)
         }
         if (!primitiveHasTube(name))
             warnObjOnlyMaterial(state.pendingMaterial, "'" + name + ":'", state.file, state.lineNum);
+        else if (name != "torus" && state.pendingMaterial && state.pendingMaterial->asteroids > 0)
+            reportWarning(state.file, state.lineNum, "'material: asteroids' only applies to a torus, ignored on '"
+                + name + ":'");
         auto created = entry->create(values);
         if (!created.object) {
             reportError(state.file, state.lineNum, "invalid values for '" + name + ":' (expected: "
@@ -690,7 +704,15 @@ bool SceneParser::parseLine(const std::string &rawLine, State &state)
         const Material *material = state.pendingMaterial.get();
         bool wire = material != nullptr && material->wireRadius > 0.0;
         bool waves = material != nullptr && material->waves > 0;
-        if (primitiveHasTube(name) && (wire || waves)) {
+        if (name == "torus" && material != nullptr && material->asteroids > 0) {
+            if (wire) {
+                reportError(state.file, state.lineNum, "'material: asteroids' and 'material: wireframe' cannot be combined");
+                return false;
+            }
+            takeWaves(material, colorFromUsage(values, entry->usage), style);
+            created.object = buildTubeSurface(asteroidBelt(values,
+                {material->asteroids, material->asteroidSize, material->asteroidSeed}, style), state.settings.useBVH);
+        } else if (primitiveHasTube(name) && (wire || waves)) {
             takeWaves(material, colorFromUsage(values, entry->usage), style);
             TubeMesh tube;
             primitiveTube(name, values, wire, tube);

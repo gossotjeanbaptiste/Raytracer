@@ -46,19 +46,14 @@ namespace {
         return closed ? m : 0;
     }
 
-    // Wave value (0..1) and colour at curve position u (0..1 = the whole tube)
     double waveAt(const WireframeStyle &style, double u)
     {
-        if (style.waves <= 0)
-            return 0.0;
-        return std::pow(0.5 + 0.5 * std::cos(2.0 * PI * style.waves * u), style.waveSharpness);
+        return waveValue(style, u);
     }
 
     Math::Vector4D colorOf(const WireframeStyle &style, double wave)
     {
-        const Math::Vector4D &c = style.color;
-        const Math::Vector3D &w = style.waveColor;
-        return Math::Vector4D(c.x + (w.x - c.x) * wave, c.y + (w.y - c.y) * wave, c.z + (w.z - c.z) * wave, c.w);
+        return waveColor(style, wave);
     }
 
     // A tube: its rings moved by the flow. Ring i is taken `shift` rings further along the tube,
@@ -162,6 +157,20 @@ namespace {
             if (used[i])
                 cage.joints.push_back({mesh.vertices[i], style.color, 0.0});
     }
+}
+
+double RayTracer::waveValue(const WireframeStyle &style, double u)
+{
+    if (style.waves <= 0)
+        return 0.0;
+    return std::pow(0.5 + 0.5 * std::cos(2.0 * PI * style.waves * u), style.waveSharpness);
+}
+
+Math::Vector4D RayTracer::waveColor(const WireframeStyle &style, double wave)
+{
+    const Math::Vector4D &c = style.color;
+    const Math::Vector3D &w = style.waveColor;
+    return Math::Vector4D(c.x + (w.x - c.x) * wave, c.y + (w.y - c.y) * wave, c.z + (w.z - c.z) * wave, c.w);
 }
 
 bool RayTracer::objTube(const ObjMesh &mesh, TubeMesh &tube)

@@ -59,6 +59,8 @@ static std::vector<const char *> prefixKinds(const std::string &command, const N
         kinds.push_back("wireframe");
         kinds.push_back("wave");
     }
+    if (node.kind == NodeKind::Primitive && node.type() == "torus")
+        kinds.push_back("asteroids");
     return kinds;
 }
 
@@ -256,6 +258,10 @@ void App::prefixLine(Node &node, std::size_t i)
     auto num = [&](const char *label, std::size_t off, int n, double speed, double mn, double mx) {
         changed |= numbers(label, numeric, off, n, speed, mn, mx);
     };
+    // Whole numbers only (the parser refuses "6.5 waves")
+    auto count = [&](const char *label, std::size_t off, double speed, double mn, double mx) {
+        changed |= numbers(label, numeric, off, 1, speed, mn, mx, true);
+    };
     auto col = [&](const char *label, std::size_t off) { changed |= color(label, numeric, off); };
     if (isAnimate) {
         if (kind == "rotate")
@@ -327,10 +333,15 @@ void App::prefixLine(Node &node, std::size_t i)
     } else if (kind == "wireframe") {
         num("Rayon des fils", 0, 1, 0.001, 0.0001, 1e9);
         if (numeric.args.size() >= 2)
-            num("Un anneau sur", 1, 1, 0.05, 1, 1000);
+            count("Un anneau sur", 1, 0.05, 1, 1000);
+    } else if (kind == "asteroids") {
+        count("Astéroïdes", 0, 1, 1, 5000);
+        num("Taille", 1, 1, 0.001, 0.0001, 1e9);
+        if (numeric.args.size() >= 3)
+            count("Graine", 2, 0.2, 0, 2147483647);
     } else if (kind == "wave") {
         col("Couleur des vagues", 0);
-        num("Vagues", 3, 1, 0.05, 1, 1000);
+        count("Vagues", 3, 0.05, 1, 1000);
         num("Netteté", 4, 1, 0.01, 0.01, 100);
     } else if (kind == "chessboard" || kind == "perlin") {
         col("Couleur A", 0);

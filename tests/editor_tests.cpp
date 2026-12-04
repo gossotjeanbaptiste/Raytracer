@@ -8,6 +8,7 @@
 #include "editor/renderjob.hpp"
 #include "editor/sceneview.hpp"
 #include "primitives/animation.hpp"
+#include "primitives/asteroids.hpp"
 #include "primitives/wireframe.hpp"
 #include "utility/multithreading.hpp"
 #include "utility/sceneparser.hpp"
@@ -605,6 +606,50 @@ static void testPrimitiveTubes()
         "flow refused on a sphere; torus with waves (16 bands) and mobius wireframe in the engine and the view " + error);
 }
 
+// Asteroid belt of a torus: same belt for the same seed, rocks inside the torus (plus their size),
+// back in place after a whole orbit, shown by the editor
+static void testAsteroids()
+{
+    const std::vector<double> torus = {0, 0, 0, 3, 0.6, 140, 130, 120};
+    RayTracer::WireframeStyle style;
+    style.color = Math::Vector4D(140, 130, 120, 1);
+    RayTracer::AsteroidBelt belt{300, 0.1, 7};
+    auto rocks = RayTracer::asteroidBelt(torus, belt, style);
+    auto again = RayTracer::asteroidBelt(torus, belt, style);
+    belt.seed = 8;
+    auto other = RayTracer::asteroidBelt(torus, belt, style);
+    belt.seed = 7;
+    style.flow = 360.0;
+    auto orbit = RayTracer::asteroidBelt(torus, belt, style);
+    style.flow = 30.0;
+    auto moved = RayTracer::asteroidBelt(torus, belt, style);
+    double outside = 0.0, drift = 0.0;
+    for (std::size_t i = 0; i < rocks.size(); ++i) {
+        const Math::Point3D &p = rocks[i].a;
+        double d = std::sqrt(p.x * p.x + p.y * p.y) - 3.0;
+        outside = std::max(outside, std::sqrt(d * d + p.z * p.z) - 0.6 - 0.1 * 1.1);
+        drift = std::max(drift, (orbit[i].a - p).length());
+    }
+    bool same = rocks.size() == 300 * 80 && again.size() == rocks.size() && other.size() == rocks.size()
+        && again[123].a.x == rocks[123].a.x && other[123].a.x != rocks[123].a.x && moved[123].a.x != rocks[123].a.x;
+    check(same && outside <= 1e-9 && drift < 1e-9, "asteroid belt: 300 rocks of 80 faces, same seed same belt, inside "
+        "the torus, back in place after a whole orbit");
+
+    std::string error;
+    Document doc = docFromText("camera: 0 0 -9 60 64 36\nambient: 1 255 255 255\nanimate: flow 20\n"
+                               "material: asteroids 200 0.08 3\ntorus: 0 0 0 3 0.6 140 130 120\n");
+    bool engine = validateSceneText(doc.serialize(), "_belt.cfg", error);
+    bool refused = !validateSceneText("camera: 0 0 -9 60 64 36\nmaterial: asteroids 0.5 0.1\ntorus: 0 0 0 3 0.6 1 1 1\n",
+        "_belt.cfg", error);
+    MeshCache cache;
+    SceneView view = buildSceneView(doc, cache);
+    std::size_t triangles = 0;
+    for (const DrawItem &it : view.items)
+        triangles += it.path == NodePath{2} ? it.triangles.size() / (VERTEX_FLOATS * 3) : 0;
+    check(engine && refused && triangles == 200 * 80, "asteroids on a torus in the engine and the view ("
+        + std::to_string(triangles) + " triangles), a fractional count refused");
+}
+
 // Duration / fps of the timeline: the "animation:" line is added after the camera, then edited in place
 static void testAnimationTiming()
 {
@@ -658,6 +703,7 @@ int main(int argc, char **argv)
     testAnimation();
     testWireframe();
     testPrimitiveTubes();
+    testAsteroids();
     testAnimationTiming();
     testNewScene();
     testScreenshots();
