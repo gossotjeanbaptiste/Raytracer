@@ -7,6 +7,7 @@
 #include "editor/orbitcamera.hpp"
 #include "editor/renderjob.hpp"
 #include "editor/sceneview.hpp"
+#include "gpu/gpurenderer.hpp"
 #include "materials/planet.hpp"
 #include "primitives/animation.hpp"
 #include "primitives/asteroids.hpp"
@@ -15,6 +16,7 @@
 #include "utility/sceneparser.hpp"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -231,6 +233,7 @@ static void testRendererRestart(const std::string &scene, const std::string &ref
     req.sceneText = readFile(scene);
     req.scenePath = scene;
     req.threads = 4;
+    req.options.useGpu = false; // exactly the CPU image (the GPU one is checked by testGpu)
     ProgressiveRenderer renderer;
     std::string error;
     bool ok = renderer.start(req, error);
@@ -417,6 +420,132 @@ static void testScreenshots()
         }
         check(same, file + " renders exactly like screenshots/" + name + ".ppm");
     }
+}
+
+// Bytes of a PPM file without its header
+static std::string ppmPixels(const std::string &ppm)
+{
+    std::size_t pos = 0;
+    for (int fields = 0; fields < 4 && pos < ppm.size(); ++fields) {
+        while (pos < ppm.size() && std::isspace(static_cast<unsigned char>(ppm[pos])))
+            ++pos;
+        while (pos < ppm.size() && !std::isspace(static_cast<unsigned char>(ppm[pos])))
+            ++pos;
+    }
+    return pos < ppm.size() ? ppm.substr(pos + 1) : std::string();
+}
+
+// Same image up to the rounding of the GPU: tiny average difference, very few visible pixels
+static bool closeImages(const std::vector<unsigned char> &rgb, const std::string &expected, std::string &detail)
+{
+    if (rgb.size() != expected.size() || rgb.empty()) {
+        detail = "size " + std::to_string(rgb.size()) + " instead of " + std::to_string(expected.size());
+        return false;
+    }
+    double sum = 0.0;
+    std::size_t visible = 0;
+    for (std::size_t i = 0; i < rgb.size(); i += 3) {
+        int worst = 0;
+        for (std::size_t c = 0; c < 3; ++c) {
+            int d = std::abs(int(rgb[i + c]) - int(static_cast<unsigned char>(expected[i + c])));
+            sum += d;
+            worst = std::max(worst, d);
+        }
+        visible += worst > 16;
+    }
+    double mean = sum / rgb.size(), share = 3.0 * visible / rgb.size();
+    detail = "mean " + std::to_string(mean) + ", " + std::to_string(share * 100) + " % visible";
+    return mean < 0.5 && share < 0.01;
+}
+
+// The GPU raytracer against the CPU references, within the rounding of single precision. Skipped
+// without a graphics card (OpenGL 4.3): the CPU renders instead, as checked last.
+static void testGpu()
+{
+    std::string why;
+    if (!RayTracer::Gpu::available(&why)) {
+        std::cout << "[SKIP] GPU raytracer: " << why << "\n";
+    } else {
+        for (const char *name : {"spheres", "cones", "limited_cylinders", "torus_test", "triangles", "material_refraction",
+                 "transform_shear", "texture_chessboard", "torus_knot_wire", "mobius", "mandelbulb", "texture_file",
+                 "normal_mapping", "antialiasing_adaptive", "obj_file", "scene_graph", "transparency_test"}) {
+            RayTracer::Scene scene;
+            RayTracer::Camera camera;
+            RayTracer::RenderSettings settings;
+            settings.ignoreCluster = true;
+            std::string file = std::string(name) + ".cfg", detail = "invalid scene";
+            std::vector<Math::Vector3D> pixels;
+            bool ok = RayTracer::SceneParser::loadScene(file, scene, camera, settings)
+                && RayTracer::Gpu::render(scene, camera, settings, pixels, detail)
+                && closeImages(RayTracer::toRGB(pixels), ppmPixels(readFile("../screenshots/" + std::string(name) + ".ppm")),
+                    detail);
+            check(ok, file + " on the GPU looks like screenshots/" + name + ".ppm (" + detail + ")");
+        }
+        // The editor's progressive renderer on the GPU
+        RenderRequest req;
+        req.sceneText = readFile("texture_chessboard.cfg");
+        req.scenePath = "texture_chessboard.cfg";
+        ProgressiveRenderer renderer;
+        std::string error, detail;
+        bool ok = renderer.start(req, error);
+        renderer.wait();
+        std::vector<unsigned char> rgb;
+        int w = 0, h = 0;
+        std::uint64_t version = ~0ull;
+        renderer.copyIfChanged(rgb, w, h, version);
+        RenderStatus st = renderer.status();
+        ok = ok && st.finished && st.device.rfind("GPU", 0) == 0
+            && closeImages(rgb, ppmPixels(readFile("../screenshots/texture_chessboard.ppm")), detail);
+        check(ok, "progressive render on the GPU (" + st.device + ", " + detail + ")");
+        // Hybrid: the GPU and the CPU threads share the blocks of one image
+        for (const char *name : {"material_refraction", "antialiasing_adaptive"}) {
+            RayTracer::Scene scene;
+            RayTracer::Camera camera;
+            RayTracer::RenderSettings settings;
+            settings.ignoreCluster = true;
+            settings.hybrid = true;
+            std::string file = std::string(name) + ".cfg", hybridDetail = "invalid scene";
+            RayTracer::RenderReport report;
+            bool hybridOk = RayTracer::SceneParser::loadScene(file, scene, camera, settings);
+            std::vector<unsigned char> image = RayTracer::toRGB(RayTracer::render(scene, camera, settings, &report));
+            hybridOk = hybridOk && report.gpu && closeImages(image,
+                ppmPixels(readFile("../screenshots/" + std::string(name) + ".ppm")), hybridDetail);
+            check(hybridOk, file + " on the GPU and the CPU together (" + report.device + ", " + hybridDetail + ")");
+        }
+    }
+    // --cpu / RAYTRACER_GPU=0 / no graphics card: the CPU renders
+    RayTracer::Scene scene;
+    RayTracer::Camera camera;
+    RayTracer::RenderSettings settings;
+    settings.ignoreCluster = true;
+    settings.useGpu = false;
+    RayTracer::RenderReport report;
+    bool loaded = RayTracer::SceneParser::loadScene("spheres.cfg", scene, camera, settings);
+    std::vector<unsigned char> rgb = RayTracer::toRGB(RayTracer::render(scene, camera, settings, &report));
+    check(loaded && !report.gpu && report.device.rfind("CPU", 0) == 0
+        && ppmPixels(readFile("../screenshots/spheres.ppm")) == std::string(rgb.begin(), rgb.end()),
+        "without the GPU, RayTracer::render is the exact CPU image");
+}
+
+// --antialiasing / the render tab: the scene's "antialiasing:" line is ignored, and the same
+// arguments are checked like the scene line
+static void testAntialiasingOverride()
+{
+    RayTracer::Scene scene;
+    RayTracer::Camera camera;
+    RayTracer::RenderSettings settings;
+    settings.ignoreCluster = true;
+    std::string error;
+    bool ok = RayTracer::SceneParser::parseAntialiasingArgs({"adaptive", "3", "12"}, settings, error);
+    settings.fixedAntialiasing = true;
+    ok = ok && RayTracer::SceneParser::loadScene("epic.cfg", scene, camera, settings); // "antialiasing: adaptive 2 16"
+    RayTracer::RenderSettings other;
+    bool refused = !RayTracer::SceneParser::parseAntialiasingArgs({"17"}, other, error)
+        && !RayTracer::SceneParser::parseAntialiasingArgs({"adaptive", "2"}, other, error)
+        && !RayTracer::SceneParser::parseAntialiasingArgs({"x"}, other, error);
+    check(ok && settings.adaptive && settings.adaptiveDepth == 3 && settings.adaptiveThreshold == 12.0 && refused
+        && RayTracer::SceneParser::antialiasingArgs(settings) == "adaptive 3 12",
+        "a given antialiasing replaces the scene's, invalid values are refused");
 }
 
 static void testAnimation()
@@ -763,6 +892,8 @@ int main(int argc, char **argv)
     testAnimationTiming();
     testNewScene();
     testScreenshots();
+    testGpu();
+    testAntialiasingOverride();
     testRendererRestart("spheres.cfg", "../screenshots/spheres.ppm");
     std::cout << (failures ? std::to_string(failures) + " test(s) failed\n" : std::string("all tests passed\n"));
     return failures ? 1 : 0;
