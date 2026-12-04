@@ -1,20 +1,25 @@
 // Round-trip test of the editor's scene document (no OpenGL needed).
 //
 //   roundtrip SCENE.cfg OUT.cfg    load, serialize to OUT.cfg, report whether the text is identical
+//   roundtrip --all DIRECTORY      the same for every .cfg of the directory (and below), fails on any difference
 //   roundtrip --edit-test          change a sphere radius through the API and check the rebuilt scene
 #include "editor/document.hpp"
 #include "utility/sceneparser.hpp"
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 
-static std::string normalize(std::string s)
+// Line endings and blanks at the end of a line are not kept by the editor, nothing else may change
+static std::string normalize(const std::string &s)
 {
-    std::string out;
-    for (char c : s)
-        if (c != '\r')
-            out += c;
+    std::istringstream in(s);
+    std::string out, line;
+    while (std::getline(in, line)) {
+        std::size_t end = line.find_last_not_of(" \t\r");
+        out += (end == std::string::npos ? "" : line.substr(0, end + 1)) + "\n";
+    }
     while (!out.empty() && out.back() == '\n')
         out.pop_back();
     return out;
@@ -29,7 +34,8 @@ static int roundtrip(const std::string &in, const std::string &outPath)
         return 1;
     }
     std::string text = doc.serialize();
-    std::ofstream(outPath, std::ios::binary) << text;
+    if (!outPath.empty())
+        std::ofstream(outPath, std::ios::binary) << text;
     std::ifstream original(in, std::ios::binary);
     std::stringstream buffer;
     buffer << original.rdbuf();
@@ -54,7 +60,20 @@ static int roundtrip(const std::string &in, const std::string &outPath)
             break;
         }
     }
-    return 0;
+    return 1;
+}
+
+static int roundtripAll(const std::string &directory)
+{
+    int failed = 0, count = 0;
+    for (const auto &entry : std::filesystem::recursive_directory_iterator(directory))
+        if (entry.is_regular_file() && entry.path().extension() == ".cfg") {
+            failed += roundtrip(entry.path().string(), "");
+            ++count;
+        }
+    std::cout << (failed ? std::to_string(failed) + " of " : "all ") << count << " scenes "
+              << (failed ? "changed by the editor\n" : "rewritten identically by the editor\n");
+    return failed || count == 0 ? 1 : 0;
 }
 
 static Editor::Node *firstOfType(std::vector<Editor::Node> &nodes, const std::string &type)
@@ -112,8 +131,10 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && std::string(argv[1]) == "--edit-test")
         return editTest();
+    if (argc == 3 && std::string(argv[1]) == "--all")
+        return roundtripAll(argv[2]);
     if (argc != 3) {
-        std::cerr << "usage: roundtrip SCENE.cfg OUT.cfg | roundtrip --edit-test\n";
+        std::cerr << "usage: roundtrip SCENE.cfg OUT.cfg | roundtrip --all DIRECTORY | roundtrip --edit-test\n";
         return 84;
     }
     return roundtrip(argv[1], argv[2]);

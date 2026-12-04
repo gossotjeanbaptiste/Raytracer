@@ -19,11 +19,6 @@ static constexpr std::uint32_t MAX_SCENE_SIZE = 16 * 1024 * 1024;
 static constexpr int CONNECT_TIMEOUT = 3;
 static constexpr int BLOCK_TIMEOUT = 120;
 
-static unsigned char toByte(double value)
-{
-    return static_cast<unsigned char>(std::clamp(std::lround(value), 0L, 255L));
-}
-
 namespace {
     // Blocks of rows still to render, shared by the local threads and the network threads.
     class BlockQueue {
@@ -183,6 +178,7 @@ std::vector<Math::Vector3D> Cluster::render(const Scene &scene, const Camera &ca
 
 static void serveMaster(Socket &client)
 {
+    client.setReceiveTimeout(BLOCK_TIMEOUT); // a silent or vanished master must not block the worker forever
     std::uint32_t magic = 0;
     std::string sceneName, sceneText;
     if (!client.recvU32(magic) || magic != MAGIC || !client.recvString(sceneName, 4096)
@@ -205,7 +201,6 @@ static void serveMaster(Socket &client)
     std::cout << "Worker: rendering '" << sceneName << "' (" << settings.width << "x" << settings.height << ")" << std::endl;
 
     int blocks = 0;
-    std::vector<unsigned char> bytes;
     while (true) {
         std::uint32_t firstRow = 0, rowCount = 0;
         if (!client.recvU32(firstRow) || firstRow == END_OF_WORK || !client.recvU32(rowCount))
@@ -215,12 +210,7 @@ static void serveMaster(Socket &client)
             break;
         std::vector<Math::Vector3D> rows = renderRows(scene, camera, settings, static_cast<int>(firstRow),
             static_cast<int>(rowCount), localThreadCount());
-        bytes.resize(rows.size() * 3);
-        for (std::size_t i = 0; i < rows.size(); ++i) {
-            bytes[i * 3] = toByte(rows[i].x);
-            bytes[i * 3 + 1] = toByte(rows[i].y);
-            bytes[i * 3 + 2] = toByte(rows[i].z);
-        }
+        std::vector<unsigned char> bytes = toRGB(rows);
         if (!client.sendU32(static_cast<std::uint32_t>(bytes.size())) || !client.sendAll(bytes.data(), bytes.size()))
             break;
         ++blocks;

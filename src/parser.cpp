@@ -12,16 +12,17 @@
 
 using namespace RayTracer;
 
-static constexpr std::size_t MAX_INCLUDE_DEPTH = 16;
+// Where this thread's parse reports problems (see loadSceneFromString)
+static thread_local std::ostream *parserLog = &std::cerr;
 
 static void reportError(const std::string &file, int lineNum, const std::string &message)
 {
-    std::cerr << "Error: " << file << ":" << lineNum << ": " << message << "\n";
+    *parserLog << "Error: " << file << ":" << lineNum << ": " << message << "\n";
 }
 
 static void reportWarning(const std::string &file, int lineNum, const std::string &message)
 {
-    std::cerr << "Warning: " << file << ":" << lineNum << ": " << message << "\n";
+    *parserLog << "Warning: " << file << ":" << lineNum << ": " << message << "\n";
 }
 
 // Removes comments ('#' to end of line), '\r' (Windows line endings) and surrounding blanks.
@@ -63,8 +64,7 @@ static bool toNumbers(const std::vector<std::string> &tokens, std::size_t from,
     return true;
 }
 
-// Paths in a scene file are relative to that scene file.
-static std::string resolvePath(const std::string &currentFile, const std::string &path)
+std::string SceneParser::resolvePath(const std::string &currentFile, const std::string &path)
 {
     std::filesystem::path p(path);
     if (p.is_absolute())
@@ -677,7 +677,7 @@ bool SceneParser::parseStream(std::istream &in, State &state)
             return false;
     }
     if (in.bad()) {
-        std::cerr << "Error: failed to read '" << state.file << "'\n";
+        *parserLog << "Error: failed to read '" << state.file << "'\n";
         return false;
     }
     return true;
@@ -691,22 +691,27 @@ bool SceneParser::finish(State &state)
         return false;
     }
     if (!state.cameraFound && state.settings.requireCamera) {
-        std::cerr << "Error: no camera defined in '" << state.file << "'\n";
+        *parserLog << "Error: no camera defined in '" << state.file << "'\n";
         return false;
     }
     if (state.pendingTransform.hasTransform() || state.pendingMaterial || !state.pendingMorphs.empty())
-        std::cerr << "Warning: trailing 'transform:' / 'material:' / 'animate:' with no primitive after it was ignored\n";
+        *parserLog << "Warning: trailing 'transform:' / 'material:' / 'animate:' with no primitive after it was ignored\n";
     for (auto &prim : state.contexts.front().children)
         state.scene.addPrimitive(prim);
     state.scene.build(state.settings.useBVH);
     if (state.scene.lightCount() == 0 && !state.emissive)
-        std::cerr << "Warning: no light in the scene, the image will be black\n";
+        *parserLog << "Warning: no light in the scene, the image will be black\n";
     return true;
 }
 
 bool SceneParser::loadSceneFromString(const std::string &text, const std::string &filename,
-    Scene &scene, Camera &camera, RenderSettings &settings)
+    Scene &scene, Camera &camera, RenderSettings &settings, std::ostream &log)
 {
+    struct LogScope {
+        std::ostream *previous = parserLog;
+        explicit LogScope(std::ostream &log) { parserLog = &log; }
+        ~LogScope() { parserLog = previous; }
+    } scope(log);
     std::istringstream in(text);
     State state(scene, camera, settings);
     state.file = filename;
@@ -724,12 +729,12 @@ bool SceneParser::loadScene(const std::string &filename, Scene &scene,
 {
     std::error_code ec;
     if (std::filesystem::is_directory(filename, ec)) {
-        std::cerr << "Error: '" << filename << "' is a directory\n";
+        *parserLog << "Error: '" << filename << "' is a directory\n";
         return false;
     }
     std::ifstream file(filename);
     if (!file.is_open()) {
-        std::cerr << "Error: could not open scene file '" << filename << "'\n";
+        *parserLog << "Error: could not open scene file '" << filename << "'\n";
         return false;
     }
     std::stringstream buffer;

@@ -8,6 +8,9 @@
 #include "editor/renderjob.hpp"
 #include "editor/sceneview.hpp"
 #include "primitives/animation.hpp"
+#include "primitives/wireframe.hpp"
+#include "utility/multithreading.hpp"
+#include "utility/sceneparser.hpp"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -359,6 +362,43 @@ static void testWireframe()
     bool moved = later.items.size() == view.items.size() && !later.items.empty()
         && later.items[0].triangles != view.items[0].triangles;
     check(moved, "animate: flow re-meshes the wireframe with the time");
+
+    // An open tube (3 rings of 4, the last ring not joined to the first) gets its plain edges:
+    // 12 around the rings + 8 along, never a wire from the last ring back to the first
+    RayTracer::ObjMesh open;
+    for (int i = 0; i < 12; ++i)
+        open.vertices.emplace_back(std::cos(i % 4 * 1.5707963), std::sin(i % 4 * 1.5707963), i / 4);
+    for (std::size_t r = 0; r < 2; ++r)
+        for (std::size_t j = 0; j < 4; ++j)
+            open.faces.push_back({r * 4 + j, (r + 1) * 4 + j, (r + 1) * 4 + (j + 1) % 4, r * 4 + (j + 1) % 4});
+    RayTracer::WireframeStyle style;
+    std::size_t openWires = RayTracer::wireframeCage(open, style).wires.size();
+    for (std::size_t j = 0; j < 4; ++j) // close it: the same mesh is now a tube of 3 rings
+        open.faces.push_back({8 + j, j, (j + 1) % 4, 8 + (j + 1) % 4});
+    std::size_t closedWires = RayTracer::wireframeCage(open, style).wires.size();
+    check(openWires == 20 && closedWires == 24, "wireframe: an open tube keeps its edges, a closed one is a tube ("
+        + std::to_string(openWires) + " / " + std::to_string(closedWires) + " wires)");
+
+}
+
+// The engine against the reference images of the README (screenshots/): any change of a pixel fails
+static void testScreenshots()
+{
+    for (const char *name : {"spheres", "cones", "limited_cylinders", "torus_test", "triangles", "material_refraction",
+             "transform_shear", "texture_chessboard", "torus_knot_wire"}) {
+        RayTracer::Scene scene;
+        RayTracer::Camera camera;
+        RayTracer::RenderSettings settings;
+        settings.ignoreCluster = true;
+        std::string file = std::string(name) + ".cfg";
+        bool same = RayTracer::SceneParser::loadScene(file, scene, camera, settings);
+        if (same) {
+            std::vector<unsigned char> rgb = RayTracer::toRGB(RayTracer::renderMultithreaded(scene, camera, settings));
+            std::string header = "P6\n" + std::to_string(settings.width) + " " + std::to_string(settings.height) + "\n255\n";
+            same = readFile("../screenshots/" + std::string(name) + ".ppm") == header + std::string(rgb.begin(), rgb.end());
+        }
+        check(same, file + " renders exactly like screenshots/" + name + ".ppm");
+    }
 }
 
 static void testAnimation()
@@ -493,8 +533,8 @@ int main(int argc, char **argv)
     testAnimation();
     testWireframe();
     testNewScene();
-    if (argc == 3 && std::string(argv[1]) == "--restart-test")
-        testRendererRestart(argv[2], std::string(argv[2]) + ".cli.ppm");
+    testScreenshots();
+    testRendererRestart("spheres.cfg", "../screenshots/spheres.ppm");
     std::cout << (failures ? std::to_string(failures) + " test(s) failed\n" : std::string("all tests passed\n"));
     return failures ? 1 : 0;
 }

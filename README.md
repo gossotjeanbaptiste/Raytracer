@@ -131,7 +131,7 @@ Toutes les commandes sont décrites dans [docs/SCENES.md](docs/SCENES.md), et le
 ## Pour les développeurs
 
 ```sh
-make tests    # compile et lance les tests de l'éditeur
+make tests    # compile et lance les tests (éditeur, scènes réécrites à l'identique, rendus comparés à screenshots/)
 make cli      # compile sans l'éditeur, sans aucune dépendance (serveur, worker du cluster)
 make re       # recompile tout
 ```

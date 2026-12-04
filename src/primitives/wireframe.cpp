@@ -10,9 +10,10 @@
 using namespace RayTracer;
 
 namespace {
-    const double PI = 3.14159265358979323846;
+    const double PI = M_PI;
 
-    // Number of vertices per ring if the mesh is a tube stored ring by ring, else 0.
+    // Number of vertices per ring if the mesh is a closed tube stored ring by ring, else 0.
+    // Closed: the last ring is joined to the first one (an open tube gets the plain edges).
     std::size_t tubeRingSize(const ObjMesh &mesh)
     {
         const std::size_t n = mesh.vertices.size();
@@ -28,6 +29,7 @@ namespace {
         auto next = [](std::size_t a, std::size_t b, std::size_t count) {
             return (a + 1) % count == b || (b + 1) % count == a;
         };
+        bool closed = false;
         for (const std::vector<std::size_t> &face : mesh.faces) {
             if (face.size() != 4)
                 return 0;
@@ -37,9 +39,10 @@ namespace {
                 bool along = a % m == b % m && next(a / m, b / m, rings);
                 if (!around && !along)
                     return 0;
+                closed = closed || (along && std::max(a / m, b / m) - std::min(a / m, b / m) == rings - 1);
             }
         }
-        return m;
+        return closed ? m : 0;
     }
 
     // Wave value (0..1) and colour at curve position u (0..1 = the whole tube)
@@ -128,8 +131,8 @@ WireCage RayTracer::wireframeCage(const ObjMesh &mesh, const WireframeStyle &sty
         tubeCage(mesh, sides, style, cage);
     } else {
         if (style.waves > 0 || style.flowing || style.ringStep > 1)
-            throw std::runtime_error("waves, flow and ring step need a tube mesh stored ring by ring "
-                "(quads joining each ring to the next one)");
+            throw std::runtime_error("waves, flow and ring step need a closed tube mesh stored ring by ring "
+                "(quads joining each ring to the next one, the last ring to the first)");
         edgeCage(mesh, style, cage);
     }
     return cage;

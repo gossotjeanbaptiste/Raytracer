@@ -19,7 +19,7 @@ using Math::Point3D;
 using Math::Vector3D;
 
 namespace {
-    const double PI = 3.14159265358979323846;
+    const double PI = M_PI;
     // Colour bands of a wireframe with waves in the viewport (one draw item each)
     const int WAVE_BANDS = 16;
 

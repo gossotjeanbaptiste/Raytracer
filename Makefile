@@ -30,6 +30,8 @@ cli:
 tests: configure
 		$(BUILD) --target editor_tests editor_roundtrip
 		$(CMAKE) -E chdir scenes ../tests/bin/editor_tests
+		$(CMAKE) -E chdir scenes ../tests/bin/editor_roundtrip --all .
+		$(CMAKE) -E chdir scenes ../tests/bin/editor_roundtrip --edit-test
 
 clean:
 		-$(CMAKE) --build $(BUILD_DIR) --config Release --target clean

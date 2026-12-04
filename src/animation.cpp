@@ -4,7 +4,7 @@
 
 using namespace RayTracer;
 
-static const double PI = 3.14159265358979323846;
+static const double PI = M_PI;
 
 static bool parseNumber(const std::string &token, double &value)
 {

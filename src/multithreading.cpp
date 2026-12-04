@@ -111,6 +111,17 @@ std::vector<Math::Vector3D> RayTracer::renderRows(const Scene &scene, const Came
     return pixels;
 }
 
+std::vector<unsigned char> RayTracer::toRGB(const std::vector<Math::Vector3D> &pixels)
+{
+    std::vector<unsigned char> bytes(pixels.size() * 3);
+    for (std::size_t i = 0; i < pixels.size(); ++i) {
+        bytes[i * 3] = toByte(pixels[i].x);
+        bytes[i * 3 + 1] = toByte(pixels[i].y);
+        bytes[i * 3 + 2] = toByte(pixels[i].z);
+    }
+    return bytes;
+}
+
 std::vector<Math::Vector3D> RayTracer::renderMultithreaded(const Scene &scene,
     const Camera &camera, const RenderSettings &settings)
 {

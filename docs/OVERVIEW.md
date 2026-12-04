@@ -53,7 +53,7 @@ Le Makefile appelle CMake, sous Linux comme sous Windows (dossier de compilation
 |--------|------|
 | `make` | compiler `./raytracer` (éditeur et rendu sans fenêtre) |
 | `make cli` | compiler sans l'éditeur (aucune dépendance), pour un serveur ou un worker du cluster ; `./raytracer SCENE` écrit alors directement `output.ppm` |
-| `make tests` | compiler et lancer les tests de l'éditeur |
+| `make tests` | compiler et lancer les tests : éditeur, réécriture à l'identique de toutes les scènes, rendus comparés octet par octet à `screenshots/` |
 | `make re` | tout recompiler |
 | `make clean` | supprimer les fichiers compilés |
 | `make fclean` | nettoyage complet (programme, dossier de compilation, dépendances téléchargées) |
