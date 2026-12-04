@@ -99,6 +99,33 @@ bool App::selectionAnimated() const
     return false;
 }
 
+// Duration and frames per second of the animation (the "animation:" line), used by the
+// playback and the video export. Same limits as the raytracer's parser.
+void App::animationTiming()
+{
+    double duration = anim.duration, fps = anim.fps;
+    const double minDuration = 0.1, maxDuration = 3600.0, minFps = 1.0, maxFps = 240.0;
+    ImGui::SetNextItemWidth(px(70));
+    bool changed = ImGui::DragScalar("##duration", ImGuiDataType_Double, &duration, 0.1f, &minDuration, &maxDuration,
+        "%.4g s", ImGuiSliderFlags_AlwaysClamp);
+    trackItem();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Durée de l'animation et de la vidéo exportée (secondes)");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(px(70));
+    changed |= ImGui::DragScalar("##fps", ImGuiDataType_Double, &fps, 0.2f, &minFps, &maxFps, "%.0f fps",
+        ImGuiSliderFlags_AlwaysClamp);
+    trackItem();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Images par seconde de la vidéo exportée");
+    if (changed && !doc.path.empty()) {
+        ensureSnapshot();
+        if (setAnimationTiming(doc, duration, std::round(fps)))
+            rebuild();
+        setAnimTime(animTime); // stays inside a shorter duration
+    }
+}
+
 float App::timelineHeight() const
 {
     return ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f;
@@ -128,9 +155,10 @@ void App::timeline()
     ImGui::SameLine();
     char label[64];
     std::snprintf(label, sizeof(label), "%.2f / %.2f s", animTime, anim.duration);
+    float timingWidth = px(70) * 2 + ImGui::GetStyle().ItemSpacing.x * 2;
     float speedWidth = px(80), loopWidth = ImGui::CalcTextSize("Boucle").x + ImGui::GetFrameHeight() + px(16);
     float exportWidth = ImGui::CalcTextSize("Annuler l'export 000 / 000").x + ImGui::GetStyle().FramePadding.x * 2;
-    ImGui::SetNextItemWidth(std::max(px(60), ImGui::GetContentRegionAvail().x - speedWidth - loopWidth
+    ImGui::SetNextItemWidth(std::max(px(60), ImGui::GetContentRegionAvail().x - timingWidth - speedWidth - loopWidth
         - exportWidth - ImGui::GetStyle().ItemSpacing.x * 3));
     float t = float(animTime);
     if (ImGui::SliderFloat("##time", &t, 0.0f, float(anim.duration), label)) {
@@ -139,6 +167,8 @@ void App::timeline()
     }
     if (ImGui::IsItemDeactivated() && anim.morphs)
         rebuild(); // full-resolution meshes once the slider is released
+    ImGui::SameLine();
+    animationTiming();
     ImGui::SameLine();
     ImGui::SetNextItemWidth(speedWidth);
     if (ImGui::BeginCombo("##speed", ANIMATION_SPEED_LABELS[speedChoice])) {
@@ -152,8 +182,7 @@ void App::timeline()
     ImGui::SameLine();
     ImGui::Checkbox("Boucle", &loopAnimation);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(anim.defined ? "Durée : ligne animation: de la scène"
-            : "Durée par défaut (4 s) : ajoutez une ligne « animation: DURÉE FPS » pour la changer");
+        ImGui::SetTooltip("Recommence au début à la fin de la durée");
     ImGui::SameLine();
     videoExportControls();
     ImGui::End();

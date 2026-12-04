@@ -47,6 +47,9 @@ namespace Editor {
     // Inserts after `after` (same parent) or at the end of the scene if `after` is empty.
     NodePath insertNode(Document &doc, const NodePath &after, Node node);
     NodePath duplicateNode(Document &doc, const NodePath &path);
+    // Sets the duration (seconds) and fps of the animation: the scene's "animation:" line, added
+    // after the camera when there is none. True if the text changed.
+    bool setAnimationTiming(Document &doc, double duration, double fps);
     bool removeNode(Document &doc, const NodePath &path);
 
     // Default arguments of a new "transform:" / "material:" line of the given kind.
