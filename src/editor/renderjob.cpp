@@ -1,4 +1,5 @@
 #include "editor/renderjob.hpp"
+#include "gpu/gpurenderer.hpp"
 #include "utility/multithreading.hpp"
 #include "utility/sceneparser.hpp"
 #include <algorithm>
@@ -26,9 +27,11 @@ struct ProgressiveRenderer::Job {
     std::chrono::steady_clock::time_point start;
     std::atomic<double> seconds{0.0};
 
-    mutable std::mutex mutex;           // protects `image` and `version`
+    mutable std::mutex mutex;           // protects `image`, `version`, `device` and `gpuError`
     std::vector<unsigned char> image;   // RGB, settings.width x settings.height, top row first
     std::uint64_t version = 0;
+    std::string device;
+    std::string gpuError;
 };
 
 static std::int64_t nowMs()
@@ -71,6 +74,7 @@ bool ProgressiveRenderer::start(const RenderRequest &request, std::string &error
 {
     cancel();
     auto next = std::make_shared<Job>();
+    next->settings = request.options;
     next->settings.ignoreCluster = true;
     next->settings.time = request.time;
     next->settings.requireCamera = !request.useViewCamera;
@@ -130,6 +134,29 @@ bool ProgressiveRenderer::start(const RenderRequest &request, std::string &error
             }
         };
 
+        // Pixels of a pass into the image: each preview pixel covers an f x f block of the final image
+        auto store = [&](const std::vector<unsigned char> &rgb, int f, int width, int firstRow, int rows) {
+            std::lock_guard<std::mutex> lock(j.mutex);
+            for (int y = firstRow * f; y < std::min(H, (firstRow + rows) * f); ++y)
+                for (int x = 0; x < W; ++x) {
+                    const unsigned char *src = &rgb[(static_cast<std::size_t>(y / f - firstRow) * width
+                        + std::min(width - 1, x / f)) * 3];
+                    unsigned char *dst = &j.image[(static_cast<std::size_t>(y) * W + x) * 3];
+                    dst[0] = src[0];
+                    dst[1] = src[1];
+                    dst[2] = src[2];
+                }
+            ++j.version;
+        };
+        auto setDevice = [&](const std::string &device, const std::string &gpuError) {
+            std::lock_guard<std::mutex> lock(j.mutex);
+            j.device = device;
+            j.gpuError = gpuError;
+        };
+        bool gpu = j.settings.useGpu;
+        if (!gpu)
+            setDevice("CPU (" + std::to_string(j.threads) + " threads)", "");
+
         for (std::size_t p = 0; p < factors.size() && !j.cancel; ++p) {
             int f = factors[p];
             RayTracer::RenderSettings s = j.settings;
@@ -143,6 +170,31 @@ bool ProgressiveRenderer::start(const RenderRequest &request, std::string &error
             j.pass = static_cast<int>(p) + 1;
             j.rowsDone = 0;
             j.passRows = s.height;
+            if (gpu) {
+                // The whole pass on the graphics card (called back between its dispatches)
+                std::vector<Math::Vector3D> pixels;
+                std::string error;
+                bool ok = RayTracer::Gpu::render(j.scene, j.camera, s, pixels, error, [&](double fraction) {
+                    while (pausedFlag->load() && !j.cancel)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    j.rowsDone = static_cast<int>(fraction * s.height);
+                    notify(false);
+                    return !j.cancel.load();
+                });
+                if (ok) {
+                    setDevice("GPU : " + RayTracer::Gpu::deviceName() + (s.hybrid ? " + CPU" : ""), "");
+                    store(RayTracer::toRGB(pixels), f, s.width, 0, s.height);
+                    j.rowsDone = s.height;
+                    j.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - j.start).count();
+                    notify(true);
+                    continue;
+                }
+                if (j.cancel)
+                    break;
+                // No graphics card, or a scene it cannot render: this pass and the next ones on the CPU
+                gpu = false;
+                setDevice("CPU (" + std::to_string(j.threads) + " threads)", error);
+            }
             std::atomic<int> nextRow{0};
             auto worker = [&]() {
                 std::vector<unsigned char> row(static_cast<std::size_t>(s.width) * 3);
@@ -158,19 +210,7 @@ bool ProgressiveRenderer::start(const RenderRequest &request, std::string &error
                         row[c * 3 + 1] = RayTracer::toByte(color.y);
                         row[c * 3 + 2] = RayTracer::toByte(color.z);
                     }
-                    {
-                        // Each preview pixel covers an f x f block of the final image
-                        std::lock_guard<std::mutex> lock(j.mutex);
-                        for (int y = r * f; y < std::min(H, (r + 1) * f); ++y)
-                            for (int x = 0; x < W; ++x) {
-                                int c = std::min(s.width - 1, x / f);
-                                unsigned char *dst = &j.image[(static_cast<std::size_t>(y) * W + x) * 3];
-                                dst[0] = row[c * 3];
-                                dst[1] = row[c * 3 + 1];
-                                dst[2] = row[c * 3 + 2];
-                            }
-                        ++j.version;
-                    }
+                    store(row, f, s.width, r, 1);
                     ++j.rowsDone;
                     notify(false);
                 }
@@ -209,6 +249,9 @@ RenderStatus ProgressiveRenderer::status() const
         s.progress = 1.0;
     s.seconds = s.running ? std::chrono::duration<double>(std::chrono::steady_clock::now() - job->start).count()
                           : job->seconds.load();
+    std::lock_guard<std::mutex> lock(job->mutex);
+    s.device = job->device;
+    s.gpuError = job->gpuError;
     return s;
 }
 

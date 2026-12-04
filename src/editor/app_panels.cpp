@@ -19,6 +19,7 @@ void App::startRender()
     req.fov = camera.fov;
     req.resolutionScale = renderScale;
     req.threads = unsigned(renderThreads);
+    req.options = renderOptions();
     req.time = animTime;
     std::string error;
     if (renderer.start(req, error)) {
@@ -66,7 +67,13 @@ void App::exportRender()
 void App::renderTab()
 {
     unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-    ImGui::TextWrapped("Le raytracer tourne sur le CPU, seulement quand vous le demandez.");
+    ImGui::TextWrapped("Le raytracer tourne seulement quand vous le demandez.");
+    if (ImGui::Combo("Calcul", &renderDevice, "Processeur\0Carte graphique\0Les deux en même temps\0"))
+        saveSettings();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Rendu et export vidéo sur la carte graphique quand elle le permet (OpenGL 4.3),\n"
+                          "sinon sur le processeur. \"Les deux\" partage l'image entre la carte graphique et\n"
+                          "les threads du processeur. Même image, à l'arrondi près.");
     ImGui::RadioButton("Caméra du fichier", &renderCamera, 0);
     ImGui::SameLine();
     ImGui::RadioButton("Vue actuelle", &renderCamera, 1);
@@ -77,6 +84,20 @@ void App::renderTab()
     ImGui::TextDisabled("(%d x %d)", int(std::lround((view.camera.valid ? view.camera.width : 1920) * renderScale)),
         int(std::lround((view.camera.valid ? view.camera.height : 1080) * renderScale)));
     ImGui::SliderInt("Threads", &renderThreads, 1, int(hw));
+    if (ImGui::IsItemHovered() && renderDevice != 0)
+        ImGui::SetTooltip("Threads du processeur : en aide de la carte graphique (Les deux), ou sans elle");
+    ImGui::Checkbox("Remplacer l'antialiasing de la scène", &renderFixedAA);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Pour le rendu et l'export vidéo : la ligne antialiasing: de la scène ne change pas");
+    if (renderFixedAA) {
+        ImGui::Combo("Antialiasing", &renderAAMode, "Suréchantillonnage N x N\0Adaptatif\0");
+        if (renderAAMode == 0) {
+            ImGui::SliderInt("N", &renderAASamples, 1, 16);
+        } else {
+            ImGui::SliderInt("Profondeur", &renderAADepth, 1, 6);
+            ImGui::SliderInt("Seuil", &renderAAThreshold, 1, 255);
+        }
+    }
     ImGui::Checkbox("Rendu automatique 1,5 s après une modification", &autoRender);
     ImGui::Checkbox("Pause quand la fenêtre n'est pas active", &pauseWhenUnfocused);
     RenderStatus st = renderer.status();
@@ -96,6 +117,10 @@ void App::renderTab()
     else
         std::snprintf(overlay, sizeof(overlay), "aucun rendu");
     ImGui::ProgressBar(float(st.progress), ImVec2(-1, 0), overlay);
+    if (!st.device.empty())
+        ImGui::TextDisabled("Rendu sur : %s", st.device.c_str());
+    if (!st.gpuError.empty())
+        ImGui::TextWrapped("Carte graphique non utilisée : %s", st.gpuError.c_str());
     if (!renderMessage.empty())
         ImGui::TextWrapped("%s", renderMessage.c_str());
     if (renderTexture && renderWidth > 0) {

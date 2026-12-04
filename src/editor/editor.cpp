@@ -68,7 +68,8 @@ void printEditorUsage(std::ostream &out)
         << "\topens the scene editor (a .cfg file can also be dropped on the window)\n"
         << "\t--time SECONDS     shows the animation at this time\n"
         << "\t--play             starts the animation\n"
-        << "\t--new              starts with a new scene (camera, lights and ground)\n";
+        << "\t--new              starts with a new scene (camera, lights and ground)\n"
+        << "\t--cpu              raytraces on the processor only (render tab, video export)\n";
 }
 
 int runEditor(int argc, char **argv)
@@ -79,6 +80,7 @@ int runEditor(int argc, char **argv)
     float uiScaleArg = 0.0f;
     bool hideUi = false, simulateDrag = false;
     std::string gpuModeArg;
+    bool cpuArg = false;
     int benchOrbit = 0;
     double timeArg = 0.0;
     bool playArg = false;
@@ -113,6 +115,8 @@ int runEditor(int argc, char **argv)
             simulateDrag = true;
         else if (a == "--gpu-mode" && i + 1 < argc)
             gpuModeArg = argv[++i];
+        else if (a == "--cpu")
+            cpuArg = true;
         else if (a == "--time" && i + 1 < argc)
             timeArg = std::atof(argv[++i]);
         else if (a == "--play")
@@ -182,6 +186,8 @@ int runEditor(int argc, char **argv)
     app.uiHidden = hideUi;
     if (!gpuModeArg.empty())
         app.gpuModeChoice = gpuModeArg == "economy" ? 1 : gpuModeArg == "quality" ? 2 : 0;
+    if (cpuArg)
+        app.renderDevice = 0; // the render tab starts on "Processeur"
     loadFont(BASE_FONT_SIZE);
     ImGui_ImplGlfw_InitForOpenGL(app.window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
