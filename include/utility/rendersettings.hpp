@@ -13,6 +13,12 @@ namespace RayTracer {
         int adaptiveDepth = 0;         // maximum number of subdivisions of a pixel
         double adaptiveThreshold = 0;  // colour difference (0..255) that triggers a subdivision
         bool useBVH = true;            // space partitioning (disable with RAYTRACER_NO_BVH=1)
+        bool useGpu = true;            // graphics card when there is one (--cpu, RAYTRACER_GPU=0: never)
+        bool hybrid = false;           // with the GPU, the CPU renders part of the image too (--hybrid)
+        int hybridThreads = 0;         // CPU threads helping the GPU (0: all the cores but two)
+        // Antialiasing given outside the scene (--antialiasing, the editor's render tab): the
+        // "antialiasing:" line of the scene is then ignored
+        bool fixedAntialiasing = false;
 
         // Clustering: "cluster: HOST PORT" lines (ignored when running as a worker)
         std::vector<std::pair<std::string, int>> workers;
