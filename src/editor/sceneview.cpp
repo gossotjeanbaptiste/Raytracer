@@ -791,6 +791,46 @@ namespace {
                 finishItem(item, v, colorIndexFromUsage(entry->usage), mat);
                 item.morphing = hasMorph(n);
                 addItem(std::move(item));
+                if (t == "sphere")
+                    planetRings(n, path, toWorld, v);
+            }
+
+            // "material: planet saturn" (and the other ringed planets): one see-through annulus per
+            // ring in the equatorial plane, like RayTracer::planetRings
+            void planetRings(const Node &n, const NodePath &path, const Matrix4 &toWorld, const std::vector<double> &v)
+            {
+                std::string name;
+                for (const Line &l : n.prefix)
+                    if (l.command == "material" && l.args.size() == 2 && l.args[0] == "planet")
+                        name = l.args[1];
+                const Point3D c(v[0], v[1], v[2]);
+                const int segments = 128;
+                int part = 1;
+                for (const RayTracer::RingBand &band : RayTracer::planetRingBands(name)) {
+                    DrawItem item;
+                    item.path = path;
+                    MaterialView plain;
+                    plain.ownerToWorld = toWorld;
+                    MeshWriter m(item, toWorld, plain, false);
+                    double r0 = band.inner * v[3], r1 = band.outer * v[3];
+                    for (int i = 0; i < segments; ++i) {
+                        double a0 = 2 * PI * i / segments, a1 = 2 * PI * (i + 1) / segments;
+                        Point3D p0 = c + Vector3D(std::cos(a0) * r0, 0, std::sin(a0) * r0);
+                        Point3D p1 = c + Vector3D(std::cos(a0) * r1, 0, std::sin(a0) * r1);
+                        Point3D p2 = c + Vector3D(std::cos(a1) * r1, 0, std::sin(a1) * r1);
+                        Point3D p3 = c + Vector3D(std::cos(a1) * r0, 0, std::sin(a1) * r0);
+                        m.flatTriangle(p0, p2, p1);
+                        m.flatTriangle(p0, p3, p2);
+                    }
+                    finishItem(item, v, 4, plain);
+                    item.color[0] = float(band.color.x / 255.0);
+                    item.color[1] = float(band.color.y / 255.0);
+                    item.color[2] = float(band.color.z / 255.0);
+                    item.color[3] = float(band.opacity);
+                    item.part = part++;
+                    item.morphing = hasMorph(n);
+                    addItem(std::move(item));
+                }
             }
 
             void addItem(DrawItem item)
