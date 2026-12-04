@@ -239,6 +239,7 @@ bool SceneParser::parseMaterial(const std::vector<std::string> &tokens, State &s
             return false;
         }
         m.mapping = UVMapping::Spherical;
+        m.planet = tokens[2];
         return true;
     }
 
@@ -749,6 +750,11 @@ bool SceneParser::parseLine(const std::string &rawLine, State &state)
             reportWarning(state.file, state.lineNum, "'animate: flow' alone does not change how the '" + name
                 + ":' looks: add 'material: wave' or 'material: wireframe' to see it slide");
         }
+        // Saturn & co: the planet and its rings, tilted together by the transforms
+        if (name == "sphere" && material != nullptr && !material->planet.empty())
+            if (auto rings = planetRings(material->planet, created.pivot, values[3]))
+                created.object = std::make_shared<Group>(std::vector<std::shared_ptr<IPrimitive>>{created.object, rings},
+                    false);
         return addPrimitive(created.object, created.pivot, state);
     }
 
