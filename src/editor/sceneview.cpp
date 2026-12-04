@@ -2,6 +2,7 @@
 #include "materials/image.hpp"
 #include "primitives/animation.hpp"
 #include "primitives/mandelbulb.hpp"
+#include "primitives/asteroids.hpp"
 #include "primitives/wireframe.hpp"
 #include "utility/factory.hpp"
 #include "utility/objloader.hpp"
@@ -577,6 +578,19 @@ namespace {
             {
                 RayTracer::WireframeStyle style;
                 bool wire = wireStyle(n, v, colorIndex, style);
+                // "material: asteroids COUNT SIZE [SEED]": the torus as a belt of rocks
+                RayTracer::AsteroidBelt belt;
+                for (const Line &l : n.prefix) {
+                    std::vector<double> a;
+                    if (l.command == "material" && !l.args.empty() && l.args[0] == "asteroids" && lineNumbers(l, a, 1)
+                        && (a.size() == 2 || a.size() == 3) && a[0] >= 1 && a[1] > 0)
+                        belt = {int(std::min(a[0], 5000.0)), a[1], a.size() == 3 ? unsigned(a[2]) : 1u};
+                }
+                if (n.type() == "torus" && belt.count > 0 && !wire) {
+                    bandedTube(n, path, toWorld, inherited, v, colorIndex, style, {}, RayTracer::asteroidBelt(v, belt, style),
+                        [](const Point3D &p) { return p; }, 0.0);
+                    return true;
+                }
                 RayTracer::TubeMesh tube;
                 if ((!wire && style.waves == 0) || !RayTracer::primitiveTube(n.type(), v, wire, tube))
                     return false;

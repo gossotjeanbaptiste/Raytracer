@@ -38,6 +38,11 @@ namespace RayTracer {
         std::vector<Joint> joints;
     };
 
+    // Wave value (0 = object colour, 1 = crest) at position u along the shape (0..1 = once around),
+    // and the colour between the object colour and the wave colour
+    double waveValue(const WireframeStyle &style, double u);
+    Math::Vector4D waveColor(const WireframeStyle &style, double wave);
+
     // A tube described ring by ring: rings x sides vertices, ring after ring. The section of a ring
     // is a loop (a tube) or a segment (a strip); a twisted tube joins its last ring to the first one
     // reversed across (the Möbius strip).

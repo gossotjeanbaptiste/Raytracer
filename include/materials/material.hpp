@@ -29,11 +29,15 @@ namespace RayTracer {
         int waves = 0;                         // > 0: waves of waveColor along the tube
         Math::Vector3D waveColor;
         double waveSharpness = 1.0;            // narrower crests when larger
+        int asteroids = 0;                     // > 0: a torus becomes a belt of rocks (primitives/asteroids.hpp)
+        double asteroidSize = 0.0;
+        unsigned asteroidSeed = 1;
 
         bool isEmpty() const
         {
             return reflection == 0.0 && refractionIndex == 0.0 && specular == 0.0
-                && !texture && !normalMap && !emissive && wireRadius == 0.0 && waves == 0;
+                && !texture && !normalMap && !emissive && wireRadius == 0.0 && waves == 0
+                && asteroids == 0;
         }
     };
 
