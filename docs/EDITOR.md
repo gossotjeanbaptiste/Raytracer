@@ -41,13 +41,15 @@
 
 ## Rendu
 
-L'onglet Rendu fait du raytracing progressif sur le CPU (aperçu en basse résolution puis image finale) :
+L'onglet Rendu fait du raytracing progressif (aperçu en basse résolution puis image finale) :
 
+- avec le **Calcul** choisi : *Processeur*, *Carte graphique* (par défaut, sur le CPU si elle n'en est pas capable) ou *Les deux en même temps* (la carte graphique et les threads du CPU se partagent l'image) ; la ligne « Rendu sur » indique qui a calculé l'image, et pourquoi le GPU n'a pas servi le cas échéant ;
+- avec l'antialiasing de la scène, ou un autre (**Remplacer l'antialiasing de la scène** : N x N ou adaptatif), sans modifier le fichier ;
 - avec la caméra du fichier ou la vue actuelle, à l'instant affiché de l'animation ;
-- avec un nombre de threads réglable (4 par défaut), et une pause quand la fenêtre n'est pas active ;
+- avec un nombre de threads réglable pour le CPU (4 par défaut, aussi en aide du GPU), et une pause quand la fenêtre n'est pas active ;
 - avec un affichage dans la vue et un export en PPM.
 
-Avec la caméra du fichier à 100 % de résolution, l'image finale est identique, octet par octet, à celle de `./raytracer SCENE --output`.
+Le calcul et l'antialiasing choisis valent aussi pour **Exporter la vidéo…** ; le calcul est mémorisé dans `editor_settings.ini`. Sur le CPU, avec la caméra du fichier à 100 % de résolution, l'image finale est identique, octet par octet, à celle de `./raytracer SCENE --output --cpu` ; sur le GPU, elle l'est à l'arrondi près.
 
 ## Contrôles
 
